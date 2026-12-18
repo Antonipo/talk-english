@@ -85,4 +85,33 @@ describe("WsAudio", () => {
     expect(contexts.map((c) => c.resumeCalls)).toEqual(calls);
     await audio.close();
   });
+
+  it("starts the keepalive even when resume() never settles (Chrome without user activation)", async () => {
+    // gate is never released: resume() stays pending, as in real Chrome.
+    const sent: string[] = [];
+    const audio = new WsAudio({ stream: {} as MediaStream, send: (b) => sent.push(b) });
+    let done = false;
+    void audio.start().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(done).toBe(true);
+    expect(sent.length).toBeGreaterThanOrEqual(5);
+    await audio.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps listening for gestures until the audio is actually running", async () => {
+    resumeShouldFail = true;
+    const audio = new WsAudio({ stream: {} as MediaStream, send: () => {} });
+    release();
+    await audio.start();
+    // A touch pointerdown does not grant activation: resume still fails, keep listening.
+    document.dispatchEvent(new Event("pointerdown"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contexts.every((c) => c.state === "suspended")).toBe(true);
+    resumeShouldFail = false;
+    document.dispatchEvent(new Event("touchend"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contexts.every((c) => c.state === "running")).toBe(true);
+    await audio.close();
+  });
 });

@@ -44,6 +44,7 @@ registerProcessor("talk-english-capture", TalkEnglishCapture);
 const PUMP_INTERVAL_MS = 50;
 const BARGE_IN_THRESHOLD_S = 0.25;
 const FADE_S = 0.05;
+const RESUME_WAIT_MS = 300;
 const ZERO_CHUNK_BASE64 = bytesToBase64(zeroChunk());
 
 export interface WsAudioOptions {
@@ -175,9 +176,17 @@ export class WsAudio {
     await Promise.all(contexts.map((c) => c?.close().catch(() => undefined)));
   }
 
+  /**
+   * Without user activation Chrome keeps `resume()` pending forever instead of rejecting,
+   * so never block on it: wait at most RESUME_WAIT_MS, then let the caller check the state.
+   */
   async #resumeContexts(): Promise<void> {
     const contexts = [this.#capture, this.#playback];
-    await Promise.all(contexts.map((c) => c?.resume().catch(() => undefined)));
+    const resumed = Promise.all(contexts.map((c) => c?.resume().catch(() => undefined)));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((r) => (timer = setTimeout(r, RESUME_WAIT_MS)));
+    await Promise.race([resumed, timeout]);
+    clearTimeout(timer);
   }
 
   #suspended(): boolean {
@@ -188,11 +197,13 @@ export class WsAudio {
 
   #resumeOnNextGesture(): void {
     if (typeof document === "undefined") return;
-    const onGesture = () => {
-      this.#removeGestureListener?.();
-      if (!this.#closed) void this.#resumeContexts();
+    // Keep listening until audio really runs: a touch pointerdown, for example, grants no activation.
+    const onGesture = async () => {
+      if (this.#closed) return;
+      await this.#resumeContexts();
+      if (!this.#suspended()) this.#removeGestureListener?.();
     };
-    const events = ["pointerdown", "keydown"] as const;
+    const events = ["pointerdown", "pointerup", "touchend", "keydown"] as const;
     for (const e of events) document.addEventListener(e, onGesture);
     this.#removeGestureListener = () => {
       for (const e of events) document.removeEventListener(e, onGesture);

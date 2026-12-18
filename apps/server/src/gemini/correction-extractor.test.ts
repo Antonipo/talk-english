@@ -40,6 +40,8 @@ describe("GeminiCorrectionExtractor", () => {
     expect(params.config.responseMimeType).toBe("application/json");
     expect(params.config.responseJsonSchema.type).toBe("array");
     expect(params.config.systemInstruction).toMatch(/only corrections the tutor explicitly gave/i);
+    // Any correction about how a word or sound was pronounced is "pronunciation", even when the transcript spelling looks right.
+    expect(params.config.systemInstruction).toMatch(/about how a word or sound was pronounced.*"pronunciation"/i);
     expect(params.contents).toContain(turn.learner);
     expect(params.contents).toContain(turn.tutor);
   });

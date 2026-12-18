@@ -22,7 +22,7 @@ const EnvSchema = z
     GEMINI_VOICE: z.string().default("Fola"),
     THINKING_LEVEL: z.enum(THINKING_LEVELS).default("low"),
     // Small text model that extracts corrections from each transcript turn (S15).
-    EXTRACTION_MODEL: z.string().default("gemini-flash-lite-latest"),
+    EXTRACTION_MODEL: z.string().default("gemini-2.5-flash-lite"),
   })
   .refine((e) => e.INACTIVITY_END_SECONDS > e.INACTIVITY_WARN_SECONDS, {
     message: "must be greater than INACTIVITY_WARN_SECONDS",

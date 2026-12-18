@@ -89,7 +89,7 @@ The model bills by **connected time**, including silence.
 | `INACTIVITY_END_SECONDS` | `45` | Silence before auto-end |
 | `GEMINI_VOICE` | `Fola` | Preset tutor voice |
 | `THINKING_LEVEL` | `low` | `low` / `medium` / `high` (lower = faster tool calls) |
-| `EXTRACTION_MODEL` | `gemini-flash-lite-latest` | Text model that extracts corrections from each transcript turn |
+| `EXTRACTION_MODEL` | `gemini-2.5-flash-lite` | Text model that extracts corrections from each transcript turn |
 
 ## Data
 

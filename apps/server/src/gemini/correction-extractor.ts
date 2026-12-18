@@ -26,7 +26,7 @@ const FAILURE_MESSAGE = "Could not analyse the last exchange for corrections.";
 const SYSTEM_INSTRUCTION = `You read one exchange between an English learner and their English tutor.
 Extract ONLY corrections the tutor explicitly gave the learner in this exchange (pronunciation, grammar or vocabulary).
 For each correction:
-- category: "pronunciation", "grammar" or "vocabulary".
+- category: "pronunciation", "grammar" or "vocabulary". Any correction about how a word or sound was pronounced is "pronunciation", even when the transcript spells the learner's word correctly.
 - said: what the learner said, or how it sounded.
 - correct: the corrected form the tutor gave.
 - tip: one short tip (max 20 words) based on the tutor's explanation.

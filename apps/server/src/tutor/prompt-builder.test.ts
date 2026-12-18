@@ -48,10 +48,24 @@ describe("buildSystemInstruction", () => {
     const p = buildSystemInstruction({ level: "B2", mode: "free", recurringMistakes: [] });
     expect(p).toContain("`report_mistake`");
     expect(p).toMatch(/finished speaking/i);
-    expect(p).toMatch(/at most the one or two most important/i);
-    expect(p).toMatch(/pronunciation first/i);
     expect(p).toMatch(/accent features that do not affect intelligibility/i);
     expect(p).toMatch(/clearly and slowly/i);
+  });
+
+  it("makes pronunciation the main focus and grammar secondary (user request L12)", () => {
+    const p = buildSystemInstruction({ level: "B1", mode: "free", recurringMistakes: [] });
+    expect(p).toMatch(/main goal is to improve the learner's pronunciation/i);
+    // Listen to the sound actually produced, not the word the learner meant.
+    expect(p).toMatch(/sounds the learner actually produces, not the words they meant/i);
+    // Concrete sound targets typical for Spanish speakers.
+    for (const target of [/TH/, /ship.*sheep/i, /\bV\b.*\bB\b/, /word stress/i, /final consonants/i]) expect(p).toMatch(target);
+    // Model, ask for one repeat, confirm.
+    expect(p).toMatch(/ask the learner to repeat it once/i);
+    expect(p).toMatch(/tell them whether it improved/i);
+    // Grammar and vocabulary only when they block understanding, at most one per turn.
+    expect(p).toMatch(/grammar or vocabulary only when .*hard to understand/i);
+    expect(p).toMatch(/at most one grammar or vocabulary/i);
+    expect(p).not.toMatch(/at most the one or two most important/i);
   });
 
   it.each([

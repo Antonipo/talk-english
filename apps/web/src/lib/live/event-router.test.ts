@@ -12,6 +12,9 @@ function handlers(): Required<LiveEventHandlers> {
     onReconnectRequired: vi.fn(),
     onFinished: vi.fn(),
     onError: vi.fn(),
+    onAudioStart: vi.fn(),
+    onAudioAppend: vi.fn(),
+    onAudioStop: vi.fn(),
   };
 }
 
@@ -134,11 +137,46 @@ describe("routeEvent — lifecycle", () => {
   });
 });
 
+describe("routeEvent — output audio (WebSocket mode)", () => {
+  it("dispatches audio start with its mime type and stream id", () => {
+    const h = handlers();
+    expect(routeEvent({ event_type: "output.audio.start", mime_type: "audio/pcm;rate=24000", stream_id: "out_0" }, h)).toBe(true);
+    expect(h.onAudioStart).toHaveBeenCalledWith({ mimeType: "audio/pcm;rate=24000", streamId: "out_0" });
+    calledOnly(h, "onAudioStart");
+  });
+
+  it("dispatches audio chunks with their base64 data", () => {
+    const h = handlers();
+    expect(routeEvent({ event_type: "output.audio.append", data: "AAD/fw==", stream_id: "out_0" }, h)).toBe(true);
+    expect(routeEvent({ event_type: "output.audio.append", data: "AAA=" }, h)).toBe(true);
+    expect(h.onAudioAppend).toHaveBeenNthCalledWith(1, { data: "AAD/fw==", streamId: "out_0" });
+    expect(h.onAudioAppend).toHaveBeenNthCalledWith(2, { data: "AAA=", streamId: undefined });
+  });
+
+  it("dispatches audio stop", () => {
+    const h = handlers();
+    expect(routeEvent({ event_type: "output.audio.stop", stream_id: "out_0" }, h)).toBe(true);
+    expect(h.onAudioStop).toHaveBeenCalledWith({ streamId: "out_0" });
+    calledOnly(h, "onAudioStop");
+  });
+
+  it.each([
+    [{ event_type: "output.audio.start", mime_type: "audio/pcm;rate=24000" }],
+    [{ event_type: "output.audio.append", data: "AAA=" }],
+    [{ event_type: "output.audio.stop" }],
+  ])("ignores %j without audio handlers (WebRTC mode plays audio natively)", (raw) => {
+    const { onAudioStart: _s, onAudioAppend: _a, onAudioStop: _p, ...rest } = handlers();
+    expect(routeEvent(raw, rest)).toBe(false);
+    for (const fn of Object.values(rest)) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
 describe("routeEvent — ignored input", () => {
   it.each([
     [{ event_type: "step.start" }],
     [{ event_type: "step.delta", delta: {} }],
     [{ event_type: "output.audio.append" }],
+    [{ event_type: "output.audio.append", data: 42 }],
     [{ event_type: "something.new" }],
     [{}],
     [null],

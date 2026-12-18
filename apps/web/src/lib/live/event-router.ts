@@ -20,6 +20,13 @@ export interface LiveEventHandlers {
   onReconnectRequired?(): void;
   onFinished?(kind: "completed" | "cancelled"): void;
   onError?(e: { code: string; message: string }): void;
+  /**
+   * Output audio frames (base64 16-bit PCM). Only the WebSocket transport provides these handlers;
+   * without them the events are ignored, as WebRTC plays audio through its media track.
+   */
+  onAudioStart?(e: { mimeType: string | undefined; streamId: string | undefined }): void;
+  onAudioAppend?(e: { data: string; streamId: string | undefined }): void;
+  onAudioStop?(e: { streamId: string | undefined }): void;
 }
 
 type Raw = Record<string, unknown>;
@@ -80,6 +87,20 @@ export function routeEvent(raw: unknown, h: LiveEventHandlers): boolean {
       }
       return true;
     }
+    case "output.audio.start":
+      if (!h.onAudioStart) return false;
+      h.onAudioStart({ mimeType: str(ev.mime_type), streamId: str(ev.stream_id) });
+      return true;
+    case "output.audio.append": {
+      const data = str(ev.data);
+      if (!h.onAudioAppend || data === undefined) return false;
+      h.onAudioAppend({ data, streamId: str(ev.stream_id) });
+      return true;
+    }
+    case "output.audio.stop":
+      if (!h.onAudioStop) return false;
+      h.onAudioStop({ streamId: str(ev.stream_id) });
+      return true;
     case "function_call":
       return routeFunctionCall(ev, h);
     case "interaction.status_update":
@@ -101,7 +122,7 @@ export function routeEvent(raw: unknown, h: LiveEventHandlers): boolean {
       return true;
     }
     default:
-      // step.*, audio frames, media.* and anything new are intentionally ignored.
+      // step.*, media.* and anything new are intentionally ignored.
       return false;
   }
 }

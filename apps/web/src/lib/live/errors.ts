@@ -1,4 +1,5 @@
-export type LiveErrorKind = "microphone" | "quota" | "network" | "upstream";
+/** `unavailable`: neither WebRTC nor the WebSocket fallback could connect (S14). */
+export type LiveErrorKind = "microphone" | "quota" | "network" | "upstream" | "unavailable";
 
 /** A failure of the live call, already classified for the UI. */
 export class LiveCallError extends Error {
@@ -11,7 +12,7 @@ export class LiveCallError extends Error {
   }
 }
 
-const QUOTA = /RESOURCE_EXHAUSTED|quota|429|rate limit/i;
+export const QUOTA = /RESOURCE_EXHAUSTED|quota|429|rate limit/i;
 
 export function classifyMicrophoneError(err: unknown): LiveCallError {
   const name = err instanceof Error ? err.name : "";

@@ -6,7 +6,7 @@
   import { api } from "../lib/api/client.js";
   import { formatClock, friendlyError, type FriendlyError } from "../lib/format.js";
   import type { LiveCallError } from "../lib/live/errors.js";
-  import type { LiveCall, LiveCallState } from "../lib/live/live-call.js";
+  import type { LiveCall, LiveCallState, LiveTransport } from "../lib/live/live-call.js";
   import type { TranscriptRow } from "../lib/live/transcript.js";
   import { SessionGuard, type GuardSnapshot } from "../lib/session/guards.js";
   import { ensureConfig, go, type SessionSetup } from "../lib/state/app.svelte.js";
@@ -17,6 +17,7 @@
 
   let phase = $state<"starting" | "live" | "ending" | "failed">("starting");
   let callState = $state<LiveCallState>("connecting");
+  let transport = $state<LiveTransport>("webrtc");
   let rows = $state.raw<readonly TranscriptRow[]>([]);
   let corrections = $state.raw<{ key: number; mistake: MistakeInput }[]>([]);
   let muted = $state(false);
@@ -74,6 +75,7 @@
         persistMistake: (m) => api.reportMistake(id, m),
         handlers: {
           onState: (s) => (callState = s),
+          onTransport: (t) => (transport = t),
           onTranscript: (r) => (rows = r),
           onUserActivity: () => guard?.noteUserSpeech(),
           onModelActivity: () => (lastModelAt = Date.now()),
@@ -163,6 +165,11 @@
       <span class="orb" aria-hidden="true"><span></span></span>
       <span class="status-text">{status.text}</span>
     </div>
+    {#if transport === "websocket" && phase === "live"}
+      <p class="label fallback" title="Google's WebRTC endpoint is unavailable, so this call uses a WebSocket connection.">
+        Fallback connection · headphones recommended
+      </p>
+    {/if}
 
     <div class="controls">
       <button class="ghost" onclick={toggleMute} aria-pressed={muted} disabled={phase !== "live"}>
@@ -288,6 +295,12 @@
     to {
       box-shadow: 0 0 0 1.4rem transparent;
     }
+  }
+  .fallback {
+    flex-basis: 100%;
+    order: 3;
+    margin: 0;
+    color: var(--muted);
   }
   .controls {
     display: flex;

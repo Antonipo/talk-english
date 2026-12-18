@@ -40,6 +40,12 @@ Browser ──WebRTC (Opus audio)──► gemini-live-duplex-1
 
 - Audio goes straight from your browser to Google, never through the
   container. That keeps the server tiny and adds no latency.
+- The browser prefers WebRTC. If Google's WebRTC endpoint is unavailable
+  (for example it answers the `:webrtc` signaling request with a server
+  error), the app automatically continues the **same** conversation over a
+  WebSocket with the same token: no second session, no extra quota. The tab
+  remembers this, so later sessions go straight to WebSocket. The session
+  screen then shows "Fallback connection".
 - Your API key stays in the container. The browser only gets a token that is
   scoped to one conversation and expires shortly after it.
 - The tutor calls a `report_mistake` tool for every correction. Each one shows
@@ -119,3 +125,8 @@ To add a scenario, drop a new `content/scenarios/<id>.json` with `id`, `title`,
   steering rather than a guarantee.
 - Pronunciation feedback is the model's judgment by ear. There are no
   per-phoneme scores.
+- In WebSocket fallback mode the app streams raw PCM audio and plays the
+  tutor's voice itself, so echo cancellation is weaker than with WebRTC.
+  Use headphones there so the tutor does not hear itself. If both WebRTC and
+  WebSocket fail, Google's live service is probably down for a while: try
+  again later.

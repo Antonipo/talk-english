@@ -1,15 +1,25 @@
-import { GoogleGenAI, InteractionWebRTCTransport, type InteractionWebRTCConnection } from "@google/genai";
+import {
+  GoogleGenAI,
+  InteractionWebRTCTransport,
+  type InteractionWebRTCConnection,
+  type InteractionWebSocketConnection,
+} from "@google/genai";
 import type { MistakeInput } from "@talk-english/shared";
 import { classifyLiveError, classifyMicrophoneError, LiveCallError } from "./errors.js";
 import { routeEvent, type LiveEventHandlers } from "./event-router.js";
 import { Transcript, type TranscriptRow } from "./transcript.js";
+import { preferredTransport, rememberWebRtcFailure, shouldFallbackToWebSocket, type LiveTransport } from "./transport.js";
+import { WsAudio } from "./ws-audio.js";
 
-/** Only module that touches the Gemini SDK, the microphone and the audio element. */
+/** Only module that touches the Gemini SDK, the microphone and the audio output. */
 
 export type LiveCallState = "connecting" | "live" | "reconnecting";
+export type { LiveTransport } from "./transport.js";
 
 export interface LiveCallHandlers {
   onState(state: LiveCallState): void;
+  /** Transport in use; `websocket` is the fallback when Google's WebRTC endpoint fails (S14). */
+  onTransport?(transport: LiveTransport): void;
   onTranscript(rows: readonly TranscriptRow[]): void;
   onUserActivity(): void;
   onModelActivity(): void;
@@ -26,21 +36,38 @@ export interface LiveCallOptions {
   persistMistake(mistake: MistakeInput): Promise<unknown>;
   maxReconnectAttempts?: number;
   connectTimeoutMs?: number;
+  /** Shorter budget for the WebRTC attempt so the WebSocket fallback still starts quickly. */
+  webrtcTimeoutMs?: number;
   completeTimeoutMs?: number;
 }
+
+type Session = InteractionWebRTCConnection | InteractionWebSocketConnection;
 
 const AUDIO_CONSTRAINTS: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
   Promise.race([p, new Promise<undefined>((resolve) => setTimeout(resolve, ms))]);
 
+const isWebRtc = (s: Session): s is InteractionWebRTCConnection => "transport" in s;
+
+/** The WebSocket fallback failed too: keep quota/microphone copy, otherwise report the service as unavailable. */
+function bothTransportsFailed(err: unknown): LiveCallError {
+  const classified = classifyLiveError(err);
+  if (classified.kind === "quota" || classified.kind === "microphone") return classified;
+  return new LiveCallError("unavailable", "Neither WebRTC nor WebSocket could connect to the live service.");
+}
+
 export class LiveCall {
   readonly #opts: LiveCallOptions;
   readonly #ai: GoogleGenAI;
   readonly #transcript = new Transcript(50);
+  #mode: LiveTransport = preferredTransport();
   #stream: MediaStream | null = null;
   #audio: HTMLAudioElement | null = null;
-  #session: InteractionWebRTCConnection | null = null;
+  #rtcTransport: InteractionWebRTCTransport | null = null;
+  #wsAudio: WsAudio | null = null;
+  #session: Session | null = null;
+  #connected = false;
   #muted = false;
   #ended = false;
   #endPromise: Promise<void> | null = null;
@@ -53,7 +80,11 @@ export class LiveCall {
     this.#ai = new GoogleGenAI({ apiKey: opts.authToken, apiVersion: "v1beta" });
   }
 
-  /** Captures the microphone and connects. Rejects with a classified LiveCallError. */
+  get transport(): LiveTransport {
+    return this.#mode;
+  }
+
+  /** Captures the microphone and connects (WebRTC first, WebSocket fallback). Rejects with a classified LiveCallError. */
   async start(): Promise<void> {
     this.#opts.handlers.onState("connecting");
     try {
@@ -63,29 +94,26 @@ export class LiveCall {
     }
     if (this.#ended) return this.#release();
 
-    const audio = document.createElement("audio");
-    audio.autoplay = true;
-    audio.hidden = true;
-    document.body.append(audio);
-    this.#audio = audio;
-
     try {
-      await this.#connect();
+      if (this.#mode === "webrtc") await this.#startWebRtcWithFallback();
+      else await this.#startWebSocket();
     } catch (err) {
       this.#release();
       throw classifyLiveError(err);
     }
     if (this.#ended) return;
+    this.#opts.handlers.onTransport?.(this.#mode);
     this.#opts.handlers.onState("live");
     void this.#run();
   }
 
   setMuted(muted: boolean): void {
     this.#muted = muted;
-    this.#session?.transport.setAudioEnabled(!muted);
+    this.#wsAudio?.setMuted(muted);
+    if (this.#session && isWebRtc(this.#session)) this.#session.transport.setAudioEnabled(!muted);
   }
 
-  /** Completes the interaction (with timeout) and releases the microphone. Idempotent. */
+  /** Completes the interaction (with timeout) and releases the microphone and audio. Idempotent. */
   end(): Promise<void> {
     this.#endPromise ??= this.#doEnd();
     return this.#endPromise;
@@ -93,6 +121,10 @@ export class LiveCall {
 
   async #doEnd(): Promise<void> {
     this.#ended = true;
+    // Stop the 100 ms sender before completing so no audio follows the completion request.
+    const wsAudio = this.#wsAudio;
+    this.#wsAudio = null;
+    await wsAudio?.close();
     const session = this.#session;
     if (session) {
       const done = await withTimeout(
@@ -104,17 +136,113 @@ export class LiveCall {
     this.#release();
   }
 
-  async #connect(): Promise<void> {
-    if (!this.#stream || !this.#audio) throw new LiveCallError("upstream", "Call not initialised.");
+  async #startWebRtcWithFallback(): Promise<void> {
+    try {
+      await this.#connectWebRtc();
+      return;
+    } catch (err) {
+      if (this.#ended || !shouldFallbackToWebSocket(err)) throw err;
+      console.warn("WebRTC is unavailable; continuing the same interaction over WebSocket.", err);
+    }
+    try {
+      await this.#switchToWebSocket();
+    } catch (err) {
+      console.warn("WebSocket fallback failed.", err);
+      throw bothTransportsFailed(err);
+    }
+  }
+
+  async #startWebSocket(): Promise<void> {
+    try {
+      await this.#startWsAudio();
+      await this.#connectWebSocket();
+    } catch (err) {
+      console.warn("WebSocket connection failed.", err);
+      // This tab already saw WebRTC fail, so both transports are out.
+      throw bothTransportsFailed(err);
+    }
+  }
+
+  /** Same interaction, same token, new transport: no new backend session (S14). */
+  async #switchToWebSocket(): Promise<void> {
+    rememberWebRtcFailure();
+    this.#dropWebRtc();
+    // WebRTC mutes by disabling the shared tracks; WebSocket mutes by sending zero-PCM instead.
+    for (const track of this.#stream?.getAudioTracks() ?? []) track.enabled = true;
+    this.#mode = "websocket";
+    await this.#startWsAudio();
+    await this.#connectWebSocket();
+  }
+
+  async #startWsAudio(): Promise<void> {
+    if (this.#wsAudio) return;
+    if (!this.#stream) throw new LiveCallError("upstream", "Call not initialised.");
+    this.#wsAudio = new WsAudio({ stream: this.#stream, send: (data) => this.#sendAudio(data) });
+    this.#wsAudio.setMuted(this.#muted);
+    await this.#wsAudio.start();
+  }
+
+  #sendAudio(data: string): void {
+    const session = this.#session;
+    if (!session || !this.#connected || this.#ended || isWebRtc(session)) return;
+    session.send({ event_type: "input.audio.append", data }).catch(() => {
+      // Dropped while the socket closes or reconnects; the next chunk keeps the cadence.
+    });
+  }
+
+  #connect(): Promise<void> {
+    return this.#mode === "webrtc" ? this.#connectWebRtc() : this.#connectWebSocket();
+  }
+
+  async #connectWebRtc(): Promise<void> {
+    if (!this.#stream) throw new LiveCallError("upstream", "Call not initialised.");
+    if (!this.#audio) {
+      const audio = document.createElement("audio");
+      audio.autoplay = true;
+      audio.hidden = true;
+      document.body.append(audio);
+      this.#audio = audio;
+    }
     const transport = new InteractionWebRTCTransport({ mediaStream: this.#stream, audioElement: this.#audio });
-    this.#session = await this.#ai.interactions.connect(
+    this.#rtcTransport = transport;
+    const timeout = this.#opts.webrtcTimeoutMs ?? Math.min(this.#opts.connectTimeoutMs ?? 30_000, 15_000);
+    const session = await this.#ai.interactions.connect(
       this.#opts.interactionId,
       { transport, api_version: "v1beta" },
+      { timeout_ms: timeout },
+    );
+    this.#adopt(session);
+    session.transport.setAudioEnabled(!this.#muted);
+  }
+
+  async #connectWebSocket(): Promise<void> {
+    // Browser SDK sends the token as `?auth_token=` because it starts with `auth_tokens/`.
+    const session = await this.#ai.interactions.connect(
+      this.#opts.interactionId,
+      { transport: "websocket", api_version: "v1beta" },
       { timeout_ms: this.#opts.connectTimeoutMs ?? 30_000 },
     );
-    this.#session.transport.setAudioEnabled(!this.#muted);
+    this.#adopt(session);
+  }
+
+  #adopt(session: Session): void {
+    this.#session = session;
+    this.#connected = true;
     // end() ran while we were connecting: always complete what we opened (S9).
-    if (this.#ended) void this.#session.complete().catch(() => this.#session?.detach());
+    if (this.#ended) void session.complete().catch(() => session.detach());
+  }
+
+  #dropWebRtc(): void {
+    this.#connected = false;
+    if (this.#session && isWebRtc(this.#session)) this.#session.detach();
+    this.#session = null;
+    this.#rtcTransport?.close();
+    this.#rtcTransport = null;
+    if (this.#audio) {
+      this.#audio.srcObject = null;
+      this.#audio.remove();
+      this.#audio = null;
+    }
   }
 
   /** Receive loop with bounded reconnection on requires_reconnection or unexpected drops. */
@@ -129,7 +257,7 @@ export class LiveCall {
         if (!session) break;
         for await (const event of session.receive()) {
           attempts = 0; // a healthy connection resets the drop budget
-          routeEvent(event, this.#handlers);
+          routeEvent(event, this.#eventHandlers);
           if (this.#ended || this.#fatal) break;
         }
       } catch (err) {
@@ -152,9 +280,10 @@ export class LiveCall {
     }
   }
 
-  /** detach() then connect again to the same interaction with the same token (S13). */
+  /** detach() then connect again to the same interaction with the same token (S13), in the current mode. */
   async #reconnect(attempts: number, maxAttempts: number, failure: unknown): Promise<number | null> {
     this.#opts.handlers.onState("reconnecting");
+    this.#connected = false;
     this.#session?.detach();
     let lastError = failure;
     for (let n = attempts; n <= maxAttempts; n++) {
@@ -166,6 +295,18 @@ export class LiveCall {
       } catch (err) {
         if (this.#ended) return null;
         lastError = err;
+        if (this.#mode === "webrtc" && shouldFallbackToWebSocket(err)) {
+          try {
+            await this.#switchToWebSocket();
+            if (this.#ended) return null;
+            this.#opts.handlers.onTransport?.("websocket");
+            this.#opts.handlers.onState("live");
+            return n;
+          } catch (wsErr) {
+            if (this.#ended) return null;
+            lastError = bothTransportsFailed(wsErr);
+          }
+        }
         await new Promise((r) => setTimeout(r, 500 * (n + 1)));
       }
     }
@@ -208,10 +349,28 @@ export class LiveCall {
     },
   };
 
+  /** WebSocket mode also carries the tutor's audio as events. */
+  readonly #wsHandlers: LiveEventHandlers = {
+    ...this.#handlers,
+    onAudioStart: ({ mimeType }) => this.#wsAudio?.outputStart(mimeType),
+    onAudioAppend: ({ data }) => {
+      this.#wsAudio?.play(data);
+      this.#opts.handlers.onModelActivity();
+    },
+    onAudioStop: () => undefined,
+  };
+
+  /** WebRTC plays audio from its media track, so only WebSocket mode routes audio events. */
+  get #eventHandlers(): LiveEventHandlers {
+    return this.#mode === "websocket" ? this.#wsHandlers : this.#handlers;
+  }
+
   #activity(source: "user" | "model"): void {
     this.#opts.handlers.onTranscript(this.#transcript.rows);
-    if (source === "user") this.#opts.handlers.onUserActivity();
-    else this.#opts.handlers.onModelActivity();
+    if (source === "user") {
+      this.#wsAudio?.bargeIn(); // only flushes when >250 ms of tutor audio is still queued
+      this.#opts.handlers.onUserActivity();
+    } else this.#opts.handlers.onModelActivity();
   }
 
   /** Answers a function call immediately; the backend POST never blocks the model. */
@@ -231,6 +390,11 @@ export class LiveCall {
   }
 
   #release(): void {
+    this.#connected = false;
+    void this.#wsAudio?.close();
+    this.#wsAudio = null;
+    this.#rtcTransport?.close();
+    this.#rtcTransport = null;
     for (const track of this.#stream?.getTracks() ?? []) track.stop();
     this.#stream = null;
     if (this.#audio) {

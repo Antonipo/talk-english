@@ -46,7 +46,17 @@ export function friendlyError(err: unknown): FriendlyError {
       quota: "Daily limit reached",
       network: "Connection problem",
       upstream: "The tutor is unavailable",
+      unavailable: "The tutor is unavailable",
     } as const;
+    if (err.kind === "unavailable") {
+      // Raw transport errors stay in the console; the learner gets actionable copy (S14).
+      return {
+        title: titles.unavailable,
+        message:
+          "Google's live tutor service seems to be temporarily unavailable — both connection methods failed. " +
+          "Check your internet connection and try again in a few minutes.",
+      };
+    }
     return { title: titles[err.kind], message: err.message };
   }
   if (err instanceof ApiRequestError) {

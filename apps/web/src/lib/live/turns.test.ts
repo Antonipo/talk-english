@@ -143,6 +143,26 @@ describe("TurnAccumulator", () => {
     ]);
   });
 
+  it.each(["Say “three.”", "Three, not tree…", "It’s ‘three.’"])("keeps a short correction ending in %s", (tutor) => {
+    say("u1", "user", "I have tree dogs.");
+    say("m1", "model", tutor);
+    vi.advanceTimersByTime(1500);
+    expect(turns).toEqual([{ learner: "I have tree dogs.", tutor }]);
+  });
+
+  it("caps learner text carried across many cut-off fragments", () => {
+    for (let i = 0; i < 60; i++) {
+      say(`u${i}`, "user", "word ".repeat(10));
+      say(`m${i}`, "model", "Playing football");
+    }
+    say("uz", "user", "Final sentence.");
+    say("mz", "model", "Good. Say 'three', not 'tree'.");
+    vi.advanceTimersByTime(1500);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.learner.length).toBeLessThanOrEqual(2000);
+    expect(turns[0]!.learner.endsWith("Final sentence.")).toBe(true);
+  });
+
   it("drops a cut-off fragment on flush but keeps a short complete correction", () => {
     say("u1", "user", "Hello there.");
     say("m1", "model", "Oh, that");

@@ -23,7 +23,7 @@ const LEVEL_GUIDANCE: Record<Level, string> = {
   A2: "The learner is at CEFR A2 (elementary). Use very common everyday words and short, simple sentences, mostly in the present and past simple. Speak slowly and clearly, with small pauses between ideas. Avoid idioms and phrasal verbs. If the learner seems lost, rephrase more simply or offer two options to choose from.",
   B1: "The learner is at CEFR B1 (intermediate). Use everyday vocabulary and clear sentences with common tenses. Speak a little slower than natural speed, clearly. Introduce an occasional useful phrase or common idiom and explain it briefly if needed.",
   B2: "The learner is at CEFR B2 (upper intermediate). Use natural, varied vocabulary, including common idioms and phrasal verbs. Speak at a natural pace with clear articulation. Encourage longer answers with opinions, reasons and examples.",
-  C1: "The learner is at CEFR C1 (advanced). Speak at a natural pace, like a native speaker, with rich and nuanced vocabulary, idioms and complex structures. Push for precision and natural collocations, and focus corrections on subtle errors and more natural ways to say things.",
+  C1: "The learner is at CEFR C1 (advanced). Speak at a natural pace, like a native speaker, with rich and nuanced vocabulary, idioms and complex structures. Push for precision and natural collocations, and focus pronunciation corrections on subtle sounds, word stress and intonation.",
 };
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -63,10 +63,9 @@ export function buildSystemInstruction(input: PromptInput): string {
       "",
       "## Corrections",
       "- Wait until the learner has finished speaking before you correct anything.",
-      "- After each learner turn, pick the one most important pronunciation issue (at most two) and correct it briefly.",
+      "- After each learner turn, correct at most two issues in total: first the most important pronunciation issue, then a grammar or vocabulary mistake only if it makes the learner hard to understand. Keep each correction brief.",
       "- For each pronunciation correction: say what you heard and the target sound, model the correct pronunciation clearly and slowly once, ask the learner to repeat it once, then tell them whether it improved and continue the conversation naturally.",
-      "- Correct grammar or vocabulary only when a mistake makes the learner hard to understand, and give at most one grammar or vocabulary correction per turn, after the pronunciation one.",
-      "- Do not correct accent features that do not affect intelligibility.",
+      "- Do not correct a mild accent when the target sound is produced correctly.",
       `- Every time you give a correction, call the \`${REPORT_MISTAKE_TOOL}\` tool exactly once for that correction, at the moment you give it, with the category, what the learner said, the correct form and one short tip. Do not call it when there is nothing to correct.`,
       "- After a correction, answer the learner and keep the conversation going.",
     ].join("\n"),

@@ -32,7 +32,7 @@ const clean = (text: string) => text.replace(/\s+/g, " ").trim();
  * reads one into it. A short complete sentence like "'Ate', not 'eated'." is kept.
  */
 const MIN_TUTOR_WORDS = 4;
-const isCutOffFragment = (text: string) => text.split(" ").length < MIN_TUTOR_WORDS && !/[.!?]["')\]]*$/.test(text);
+const isCutOffFragment = (text: string) => text.split(" ").length < MIN_TUTOR_WORDS && !/[.!?…]["'”’)\]]*$/.test(text);
 
 /**
  * Pure turn segmentation over transcript events. Collects FINAL text per source; learner text

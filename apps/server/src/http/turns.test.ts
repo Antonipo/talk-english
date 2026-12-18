@@ -123,6 +123,22 @@ describe("POST /api/sessions/:id/turns", () => {
     expect(mistakeCount()).toBe(1);
   });
 
+  it("returns the transcript-extracted row when the tool later reports the same correction", async () => {
+    const a = app();
+    const id = await newSession(a);
+    fake.result = [{ category: "pronunciation", said: "tree", correct: "  THREE ", tip: "TH: tongue between teeth." }];
+    const extracted = (await (await a.request(`/api/sessions/${id}/turns`, post(turn))).json()) as { mistakes: Mistake[] };
+    expect(extracted.mistakes).toHaveLength(1);
+
+    const tool = await a.request(
+      `/api/sessions/${id}/mistakes`,
+      post({ category: "pronunciation", said: "tree", correct: "three", tip: "Say TH." }),
+    );
+    expect(tool.status).toBe(201);
+    expect(((await tool.json()) as Mistake).id).toBe(extracted.mistakes[0]!.id);
+    expect(mistakeCount()).toBe(1);
+  });
+
   it.each([
     ["empty learner", { learner: "   ", tutor: "ok" }],
     ["missing tutor", { learner: "hi" }],

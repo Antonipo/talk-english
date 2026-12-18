@@ -119,9 +119,38 @@ describe("TurnAccumulator", () => {
 
   it("caps learner and tutor text at the server limits", () => {
     say("u1", "user", "a".repeat(2500));
-    say("m1", "model", "b".repeat(4500));
+    say("m1", "model", "Say it again. ".repeat(320));
     vi.advanceTimersByTime(1500);
     expect(turns[0]!.learner).toHaveLength(2000);
     expect(turns[0]!.tutor).toHaveLength(4000);
+  });
+
+  // Duplex cuts replies off ("Playing football", "It") while the learner keeps talking; the
+  // extractor read corrections into those fragments that the tutor never gave (L13).
+  it("skips cut-off tutor fragments and carries the learner text into the next turn", () => {
+    say("u1", "user", "I like to play footbal with my brother.");
+    say("m1", "model", "Playing football");
+    say("u2", "user", "I think it very good for the health.");
+    say("m2", "model", "It");
+    say("u3", "user", "We go to the park with our tree dogs.");
+    say("m3", "model", "Fun! I heard tree instead of three. Put your tongue between your teeth: three.");
+    vi.advanceTimersByTime(2000);
+    expect(turns).toEqual([
+      {
+        learner: "I like to play footbal with my brother. I think it very good for the health. We go to the park with our tree dogs.",
+        tutor: "Fun! I heard tree instead of three. Put your tongue between your teeth: three.",
+      },
+    ]);
+  });
+
+  it("drops a cut-off fragment on flush but keeps a short complete correction", () => {
+    say("u1", "user", "Hello there.");
+    say("m1", "model", "Oh, that");
+    acc.flush();
+    expect(turns).toEqual([]);
+    say("u2", "user", "I eated pizza.");
+    say("m2", "model", "'Ate', not 'eated'.");
+    acc.flush();
+    expect(turns).toEqual([{ learner: "Hello there. I eated pizza.", tutor: "'Ate', not 'eated'." }]);
   });
 });

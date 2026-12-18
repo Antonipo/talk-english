@@ -42,6 +42,8 @@ describe("GeminiCorrectionExtractor", () => {
     expect(params.config.systemInstruction).toMatch(/only corrections the tutor explicitly gave/i);
     // Any correction about how a word or sound was pronounced is "pronunciation", even when the transcript spelling looks right.
     expect(params.config.systemInstruction).toMatch(/about how a word or sound was pronounced.*"pronunciation"/i);
+    // Echoes like "Playing football" were read as corrections the tutor never gave (L13).
+    expect(params.config.systemInstruction).toMatch(/repeating, echoing or acknowledging the learner's words is not a correction/i);
     expect(params.contents).toContain(turn.learner);
     expect(params.contents).toContain(turn.tutor);
   });

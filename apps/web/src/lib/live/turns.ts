@@ -26,6 +26,13 @@ const defaultSchedule: ScheduleFn = (fn, ms) => {
 const ID_MEMORY = 200;
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+/**
+ * Duplex cuts replies off when the learner keeps talking ("Playing football", "It"). Such a
+ * fragment (short and without terminal punctuation) holds no correction, but the extractor
+ * reads one into it. A short complete sentence like "'Ate', not 'eated'." is kept.
+ */
+const MIN_TUTOR_WORDS = 4;
+const isCutOffFragment = (text: string) => text.split(" ").length < MIN_TUTOR_WORDS && !/[.!?]["')\]]*$/.test(text);
 
 /**
  * Pure turn segmentation over transcript events. Collects FINAL text per source; learner text
@@ -98,6 +105,11 @@ export class TurnAccumulator {
     this.#cancelTimer();
     const learner = this.#text("user").slice(-TURN_LEARNER_MAX);
     const tutor = this.#text("model").slice(0, TURN_TUTOR_MAX);
+    if (learner && tutor && isCutOffFragment(tutor)) {
+      // Drop the fragment and carry the learner text into the next turn.
+      this.#retire((s) => s.source === "model");
+      return;
+    }
     for (const id of this.#segments.keys()) {
       this.#done.add(id);
       this.#openTutor.delete(id);
@@ -105,6 +117,16 @@ export class TurnAccumulator {
     this.#segments.clear();
     trim(this.#done);
     if (learner && tutor) this.#onTurn({ learner, tutor });
+  }
+
+  #retire(match: (s: { source: TranscriptSource }) => boolean): void {
+    for (const [id, s] of this.#segments) {
+      if (!match(s)) continue;
+      this.#done.add(id);
+      this.#openTutor.delete(id);
+      this.#segments.delete(id);
+    }
+    trim(this.#done);
   }
 
   #text(source: TranscriptSource): string {

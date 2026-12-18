@@ -30,7 +30,8 @@ For each correction:
 - said: what the learner said, or how it sounded.
 - correct: the corrected form the tutor gave.
 - tip: one short tip (max 20 words) based on the tutor's explanation.
-Return [] when the tutor gave no correction. Never invent corrections the tutor did not give, even if the learner made other mistakes.`;
+Return [] when the tutor gave no correction. Never invent corrections the tutor did not give, even if the learner made other mistakes.
+Repeating, echoing or acknowledging the learner's words is not a correction (for example "Playing football" or "Nice!"). Only include a correction when the tutor explicitly points out an error or explicitly gives the corrected form as a correction.`;
 
 const RESPONSE_SCHEMA = {
   type: "array",
@@ -53,7 +54,8 @@ export class GeminiCorrectionExtractor implements CorrectionExtractor {
 
   constructor(options: GeminiExtractorOptions, client?: GenerateContentClient) {
     this.#options = options;
-    this.#client = client ?? new GoogleGenAI({ apiKey: options.apiKey });
+    // v1 rejects systemInstruction ("Developer instruction is not enabled for api version v1").
+    this.#client = client ?? new GoogleGenAI({ apiKey: options.apiKey, apiVersion: "v1beta" });
   }
 
   async extract({ learner, tutor }: TurnText): Promise<MistakeInput[]> {

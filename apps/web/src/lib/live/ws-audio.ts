@@ -98,7 +98,11 @@ export class WsAudio {
     capture.createMediaStreamSource(this.#opts.stream).connect(node);
     node.connect(capture.destination); // keeps the worklet pulled; it outputs silence
     this.#node = node;
-    await Promise.all([capture.resume(), this.#playback.resume()]).catch(() => undefined);
+    await this.#resumeContexts();
+    // End clicked while resuming: never start the sender after close().
+    if (this.#closed) return;
+    // Autoplay policy can keep contexts suspended; the keepalive still runs and the next gesture resumes audio.
+    if (this.#suspended()) this.#resumeOnNextGesture();
     this.#startedAt = performance.now();
     this.#sent = 0;
     this.#timer = setInterval(() => this.#pump(), PUMP_INTERVAL_MS);
@@ -158,6 +162,7 @@ export class WsAudio {
     if (this.#closed) return;
     this.#closed = true;
     clearInterval(this.#timer);
+    this.#removeGestureListener?.();
     if (this.#node) {
       this.#node.port.onmessage = null;
       this.#node.disconnect();
@@ -168,6 +173,31 @@ export class WsAudio {
     this.#capture = null;
     this.#playback = null;
     await Promise.all(contexts.map((c) => c?.close().catch(() => undefined)));
+  }
+
+  async #resumeContexts(): Promise<void> {
+    const contexts = [this.#capture, this.#playback];
+    await Promise.all(contexts.map((c) => c?.resume().catch(() => undefined)));
+  }
+
+  #suspended(): boolean {
+    return [this.#capture, this.#playback].some((c) => c !== null && c.state !== "running");
+  }
+
+  #removeGestureListener: (() => void) | undefined;
+
+  #resumeOnNextGesture(): void {
+    if (typeof document === "undefined") return;
+    const onGesture = () => {
+      this.#removeGestureListener?.();
+      if (!this.#closed) void this.#resumeContexts();
+    };
+    const events = ["pointerdown", "keydown"] as const;
+    for (const e of events) document.addEventListener(e, onGesture);
+    this.#removeGestureListener = () => {
+      for (const e of events) document.removeEventListener(e, onGesture);
+      this.#removeGestureListener = undefined;
+    };
   }
 
   #output(ctx: AudioContext): GainNode {

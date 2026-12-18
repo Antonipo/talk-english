@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-*
+coverage/
+.atl/
+# local secrets file (env vars for docker compose)
+.env

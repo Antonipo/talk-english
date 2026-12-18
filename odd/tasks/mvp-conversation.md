@@ -1,0 +1,43 @@
+# Feature: Talk English MVP — English conversation tutor on Gemini Live Duplex 1
+
+Phase 1 (MVP) of a local, single-user, Dockerized web app to practice spoken English with pronunciation correction.
+Delivery strategy: ask-on-risk. Forecast: ~2,000 authored lines (over 400 → slice boundaries recorded per commit below).
+
+## Specs
+
+- **S1 — Fluid voice conversation.** "quiero hacer un aplicación para conversar en ingles , que me enseñe y me corrija la pronunciación , y para esto quiero utilizar el api: Gemini Live Duplex 1" / "que la conversación sea fluida por eso estoy utilizando un modelo caro". Model `gemini-live-duplex-1` (Live Interactions API, `v1beta`), browser connects directly over WebRTC (`InteractionWebRTCTransport`, `@google/genai >= 3.11`) with an interaction-scoped ephemeral token. Audio never passes through our server. Tutor greets first (greet-first pattern in `system_instruction`).
+- **S2 — Correction timing.** User decision verbatim: "ose que termino de hablar, y ahí me corrije  y me responde". Use the documented verbatim knob `Interruption: LOW` (and `Backchannel: LOW`) appended after the persona prompt. Tutor corrects at most 1–2 issues briefly, then answers/continues.
+- **S3 — Corrections on screen and stored.** The tutor calls a client tool `report_mistake` for each correction (category `pronunciation` | `grammar` | `vocabulary`, `said`, `correct`, `tip`). The browser shows it in a corrections panel, stores it via the backend, and returns `function_result` immediately (`call_id`, `name`, `is_error`, `result`).
+- **S4 — Modes in MVP.** "MVP: libre + role-play; después el resto". Free conversation and role-play scenarios. Scenarios are data files (adding a scenario = adding a file). Pronunciation drills and structured lessons are out of scope (phases 2–3).
+- **S5 — Level and media.** "Elijo nivel (A2-C1) a mano, solo audio". Levels A2, B1, B2, C1 adjust vocabulary and speed. No camera.
+- **S6 — Language.** "Todo en inglés": UI copy and tutor speech in English.
+- **S7 — Persistence.** "Sí, con SQLite en un volumen". Store sessions and mistakes in SQLite under a Docker volume (`/data`). The next session's prompt includes the learner's top recurring mistakes so the tutor reviews them. History and per-session summary views.
+- **S8 — Precision.** "Alcanza con el modelo": qualitative model-judged pronunciation; no phoneme scoring service.
+- **S9 — Cost guard.** "Límite por sesión + corte por inactividad": configurable max session length (default 20 min), visible elapsed/remaining timer, inactivity warning after 30 s without user speech and auto-end after 45 s. Always call `session.complete()` on end. Free tier ("Free tier por ahora": 1 concurrent session, 5 sessions/day) → a quota error from Gemini is shown clearly in the UI.
+- **S10 — Security.** API key only in the backend env; browser receives only `{interactionId, authToken}`. Token `expire_time` = max session length + 5 min margin. Container port bound to `127.0.0.1`.
+- **S11 — Docker, efficient.** "quiero que todo se desarrolle en un docker , y que tanto el contenedor, la img, el código sea eficiente en recursos". Single container; multi-stage build; runtime image without `node_modules` (server bundled with esbuild); built-in `node:sqlite` (no native deps); non-root, read-only root fs, `/data` volume, memory limit, healthcheck.
+- **S12 — Maintainable and scalable.** "quiero algo sencillo pero eficiente , el código debe ser mantenible y escalable". TypeScript strict; pnpm workspaces `apps/server` (Node + Hono), `apps/web` (Svelte + Vite), `packages/shared` (zod contracts + tool schema); Gemini access isolated in one adapter; layered server (routes → services → repositories); Vitest tests. Design leaves room for multi-user deploy later without building it now.
+- **S13 — Reconnection.** Handle `interaction.requires_reconnection`: `session.detach()` then reconnect to the same `interaction.id` with the same token.
+
+### API facts (from aistudio.google.com/docs/live-api/duplex and /live-interactions, 2026-12-17)
+
+- Create: `ai.interactions.create({ model, store: false, system_instruction, tools, generation_config: { thinking_level: "low"|"medium"|"high", speech_config: [{ voice: "Fola", language: "en-US" }] }, api_version: "v1beta" })` (`"minimal"` is rejected).
+- Token: `ai.interactions.authTokens.create(id, { expire_time: ISO, api_version: "v1beta" })` → `{ auth_token, expires_at }`.
+- Browser: `new GoogleGenAI({ apiKey: authToken, apiVersion: "v1beta" })`, `clientAi.interactions.connect(id, { transport: new InteractionWebRTCTransport({ mediaStream, audioElement }), api_version: "v1beta" }, { timeout_ms: 30000 })`; `for await (const event of session.receive())`; `session.send({...})`; `session.complete()`; `session.detach()`; mute with `session.transport.setAudioEnabled(bool)`.
+- Events: `output.transcript.start|delta|stop` (`transcript_id`, `source` "user"|"model", `transcription_type` "interim"|"final", `text`); `function_call` (`call_id`, `name`, `arguments`); `interaction.status_update` (`status`, cumulative usage); `interaction.requires_reconnection`; `interaction.completed` / `interaction.cancelled`; `error` (`error.code`, `error.message`); ignore `step.*` and unknown events.
+- Tool declaration: `{ type: "function", name, description, parameters: <JSON schema> }`. Tools must return fast (<15–20 s).
+- Idle/detached duplex sessions terminate after 60 s. No mid-session system_instruction or text turns.
+
+## Tasks
+
+- [ ] T1 (S12) Scaffold workspace, toolchain, shared contracts — inline — commit: _
+- [ ] T2 (S1–S3, S7, S9, S10, S12) Server: config, SQLite repos, prompt builder, Gemini adapter, routes, static serving, tests — commit: _
+- [ ] T3 (S1–S6, S9, S13) Web: live client, event handling, guards, Home/Session/Summary/History views, tests — commit: _
+- [ ] T4 (S4) Scenario content files — commit: _
+- [ ] T5 (S11) Dockerfile, compose, .env.example, README — commit: _
+- [ ] T6 Close: full checks, image build, container smoke test — commit: _
+
+## Log
+
+- L1 (user, original request): "quiero hacer un aplicación para conversar en ingles , que me enseñe y me corrija la pronunciación , y para esto quiero utilizar el api: Gemini Live Duplex 1, para esto quiero que todo se desarrolle en un docker , y que tanto el contenedor, la img, el código sea eficiente en recursos, y que la conversación sea fluida por eso estoy utilizando un modelo caro. se entiende ? analiza el requerimiento y no construyas nada hasta entender y tener planeado todo, desde la arquitectura hasta la experiencia de usuario , quiero algo sencillo pero eficiente , el código debe ser mantenible y escalable. hazme todas las preguntas que necesites ante de empezar a desarrollar"
+- L2 (user decisions): users "por el momento yo, pero si veo que funciona muy bien puedo pensar en subirlo a un servidor o algo para que personas lo puedan utilizar, pero más adelante"; platform "Navegador de escritorio"; modes: all four, MVP "libre + role-play; después el resto"; correction "ose que termino de hablar, y ahí me corrije  y me responde"; persistence "Sí, con SQLite en un volumen"; precision "Alcanza con el modelo"; language "Todo en inglés"; backend "TypeScript (Node + Hono)"; frontend "Svelte + Vite + TS"; cost "Límite por sesión + corte por inactividad"; level "Elijo nivel (A2-C1) a mano, solo audio"; API "Free tier por ahora"; plan approved "Sí, arrancá con la Fase 1".

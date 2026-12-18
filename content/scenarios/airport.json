@@ -1,0 +1,8 @@
+{
+  "id": "airport",
+  "title": "At the airport",
+  "emoji": "✈️",
+  "description": "Check in, handle a delayed flight and ask for help.",
+  "tutorRole": "an airline check-in agent at an international airport",
+  "learnerGoal": "check in for a flight, ask about baggage and handle a delay politely"
+}

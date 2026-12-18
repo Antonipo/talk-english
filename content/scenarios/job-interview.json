@@ -1,0 +1,8 @@
+{
+  "id": "job-interview",
+  "title": "Job interview",
+  "emoji": "💼",
+  "description": "Answer common interview questions for a role you want.",
+  "tutorRole": "a friendly but professional hiring manager interviewing the learner for a job they choose at the start",
+  "learnerGoal": "introduce yourself, describe your experience and ask one question about the role"
+}

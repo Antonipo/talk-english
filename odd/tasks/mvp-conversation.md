@@ -28,6 +28,24 @@ Delivery strategy: ask-on-risk. Forecast: ~2,000 authored lines (over 400 → sl
 - Tool declaration: `{ type: "function", name, description, parameters: <JSON schema> }`. Tools must return fast (<15–20 s).
 - Idle/detached duplex sessions terminate after 60 s. No mid-session system_instruction or text turns.
 
+### Contract between server and web (types in `packages/shared/src`)
+
+All JSON; errors are `ApiError` `{ error: { code, message } }` with HTTP 400 `invalid_request`, 404 `not_found`, 429 `quota_exceeded` (Gemini 429 / RESOURCE_EXHAUSTED; message must mention the free tier limit), 502 `upstream_error`, 500 `internal_error`.
+
+| Method & path | Request | Response |
+| --- | --- | --- |
+| `GET /api/health` | — | `{ ok: true }` |
+| `GET /api/config` | — | `AppConfig` |
+| `GET /api/scenarios` | — | `ScenariosResponse` |
+| `POST /api/sessions` | `CreateSessionRequest` | 201 `CreateSessionResponse` |
+| `POST /api/sessions/:id/mistakes` | `MistakeInput` | 201 `Mistake` |
+| `POST /api/sessions/:id/end` | `EndSessionRequest` | `SessionSummary` |
+| `GET /api/sessions?limit=20` | — | `{ sessions: SessionSummary[] }` newest first |
+| `GET /api/sessions/:id` | — | `SessionDetail` |
+| `GET /api/mistakes/recurring?limit=5` | — | `RecurringMistakesResponse` |
+
+Server env: `GEMINI_API_KEY` (required), `PORT` (8787), `DATA_DIR` (`./data`), `CONTENT_DIR` (`../../content` in dev, `/app/content` in image), `STATIC_DIR` (optional; serve SPA + fallback to index.html), `MAX_SESSION_MINUTES` (20), `INACTIVITY_WARN_SECONDS` (30), `INACTIVITY_END_SECONDS` (45), `GEMINI_MODEL` (`gemini-live-duplex-1`), `GEMINI_VOICE` (`Fola`), `THINKING_LEVEL` (`low`).
+
 ## Tasks
 
 - [ ] T1 (S12) Scaffold workspace, toolchain, shared contracts — inline — commit: _

@@ -1,0 +1,8 @@
+{
+  "id": "work-meeting",
+  "title": "Work meeting",
+  "emoji": "📊",
+  "description": "Give a status update and discuss a problem with a colleague.",
+  "tutorRole": "a project manager colleague running a short team stand-up",
+  "learnerGoal": "give a clear status update, explain a blocker and agree on next steps"
+}

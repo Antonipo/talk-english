@@ -1,0 +1,8 @@
+{
+  "id": "restaurant",
+  "title": "Restaurant",
+  "emoji": "🍝",
+  "description": "Order food, ask about the menu and pay the bill.",
+  "tutorRole": "a waiter at a busy casual restaurant",
+  "learnerGoal": "order a meal with a special request and ask for the bill"
+}

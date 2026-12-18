@@ -27,9 +27,10 @@ const SYSTEM_INSTRUCTION = `You read one exchange between an English learner and
 Extract ONLY corrections the tutor explicitly gave the learner in this exchange (pronunciation, grammar or vocabulary).
 For each correction:
 - category: "pronunciation", "grammar" or "vocabulary". Any correction about how a word or sound was pronounced is "pronunciation", even when the transcript spells the learner's word correctly.
-- said: what the learner said, or how it sounded.
-- correct: the corrected form the tutor gave.
-- tip: one short tip (max 20 words) based on the tutor's explanation.
+- said: what the learner said. For pronunciation, "said" is how the tutor says it sounded (e.g. "tree"); the learner transcript is auto-corrected and often shows the right word, so do not copy it.
+- correct: "correct" must be the exact form the tutor said is right. Never suggest alternatives of your own (no contractions, synonyms or style changes the tutor did not give).
+- tip: one short tip (max 20 words) taken from the tutor's explanation.
+Skip a grammar or vocabulary correction when the learner's words already match the tutor's corrected form.
 Return [] when the tutor gave no correction. Never invent corrections the tutor did not give, even if the learner made other mistakes.
 Repeating, echoing or acknowledging the learner's words is not a correction (for example "Playing football" or "Nice!"). Only include a correction when the tutor explicitly points out an error or explicitly gives the corrected form as a correction.`;
 
@@ -90,6 +91,12 @@ function parseCorrections(text: string | undefined): MistakeInput[] {
   if (!Array.isArray(data)) throw new UpstreamError(FAILURE_MESSAGE, "extraction model did not return a JSON array");
   return data.flatMap((item) => {
     const parsed = MistakeInputSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    return parsed.success && !isNoOp(parsed.data) ? [parsed.data] : [];
   });
+}
+
+/** "three → three" is not a correction (case, spacing and punctuation ignored). */
+function isNoOp(m: MistakeInput): boolean {
+  const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim();
+  return norm(m.said) === norm(m.correct);
 }

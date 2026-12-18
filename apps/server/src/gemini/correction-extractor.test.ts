@@ -42,6 +42,11 @@ describe("GeminiCorrectionExtractor", () => {
     expect(params.config.systemInstruction).toMatch(/only corrections the tutor explicitly gave/i);
     // Any correction about how a word or sound was pronounced is "pronunciation", even when the transcript spelling looks right.
     expect(params.config.systemInstruction).toMatch(/about how a word or sound was pronounced.*"pronunciation"/i);
+    // The learner transcript is auto-corrected ("tree" arrives as "three"): take "said" from the tutor's words (L15).
+    expect(params.config.systemInstruction).toMatch(/for pronunciation, "said" is how the tutor says it sounded/i);
+    expect(params.config.systemInstruction).toMatch(/"correct" must be the exact form the tutor said/i);
+    expect(params.config.systemInstruction).toMatch(/never suggest alternatives of your own/i);
+    expect(params.config.systemInstruction).toMatch(/skip a grammar or vocabulary correction when the learner's words already match/i);
     // Echoes like "Playing football" were read as corrections the tutor never gave (L13).
     expect(params.config.systemInstruction).toMatch(/repeating, echoing or acknowledging the learner's words is not a correction/i);
     expect(params.contents).toContain(turn.learner);
@@ -60,6 +65,17 @@ describe("GeminiCorrectionExtractor", () => {
     expect(await extractor(client).extract(turn)).toEqual([
       { category: "vocabulary", said: "make a photo", correct: "take a photo", tip: "We take photos." },
     ]);
+  });
+
+  // A non-correction like "three → three" (said and correct only differ in case/space/punctuation) is noise (L15).
+  it("drops items whose said and correct are the same text", async () => {
+    const { client } = fakeClient(async () => ({
+      text: JSON.stringify([
+        { category: "pronunciation", said: "Three", correct: "three.", tip: "TH sound." },
+        { category: "pronunciation", said: "tree", correct: "three", tip: "TH sound." },
+      ]),
+    }));
+    expect(await extractor(client).extract(turn)).toEqual([{ category: "pronunciation", said: "tree", correct: "three", tip: "TH sound." }]);
   });
 
   it("returns [] when the tutor gave no correction", async () => {

@@ -17,7 +17,7 @@ describe("loadConfig", () => {
       geminiModel: "gemini-live-duplex-1",
       geminiVoice: "Fola",
       thinkingLevel: "low",
-      extractionModel: "gemini-2.5-flash-lite",
+      extractionModel: "gemini-3.5-flash-lite",
     });
     expect(toAppConfig(c)).toEqual({ maxSessionMinutes: 20, inactivityWarnSeconds: 30, inactivityEndSeconds: 45 });
   });

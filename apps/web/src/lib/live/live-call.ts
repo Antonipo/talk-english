@@ -8,7 +8,14 @@ import type { MistakeInput } from "@talk-english/shared";
 import { classifyLiveError, classifyMicrophoneError, LiveCallError } from "./errors.js";
 import { routeEvent, type LiveEventHandlers } from "./event-router.js";
 import { Transcript, type TranscriptRow } from "./transcript.js";
-import { preferredTransport, rememberWebRtcFailure, shouldFallbackToWebSocket, type LiveTransport } from "./transport.js";
+import {
+  attachConflictDelayMs,
+  isAttachConflict,
+  preferredTransport,
+  rememberWebRtcFailure,
+  shouldFallbackToWebSocket,
+  type LiveTransport,
+} from "./transport.js";
 import { TurnAccumulator, type Turn } from "./turns.js";
 import { WsAudio } from "./ws-audio.js";
 
@@ -81,6 +88,8 @@ export class LiveCall {
   #reconnectRequested = false;
   #finished = false;
   #fatal: LiveCallError | null = null;
+  #retryAttach = false;
+  #attachConflicts = 0;
 
   constructor(opts: LiveCallOptions) {
     this.#opts = opts;
@@ -267,12 +276,16 @@ export class LiveCall {
         for await (const event of session.receive()) {
           attempts = 0; // a healthy connection resets the drop budget
           routeEvent(event, this.#eventHandlers);
-          if (this.#ended || this.#fatal) break;
+          if (this.#ended || this.#fatal || this.#retryAttach) break;
         }
       } catch (err) {
         failure = err;
       }
       if (this.#ended) return;
+      if (this.#retryAttach) {
+        if (await this.#retryAfterAttachConflict()) continue;
+        return;
+      }
       if (this.#fatal) return this.#fail("error", this.#fatal);
       if (this.#finished) {
         return this.#fail("disconnected", new LiveCallError("upstream", "The tutor ended the conversation."));
@@ -287,6 +300,38 @@ export class LiveCall {
       if (next === null) return;
       attempts = next;
     }
+  }
+
+  /**
+   * The WebSocket fallback was rejected because Google still holds the ghost WebRTC attempt (L16):
+   * wait with backoff and attach again to the same interaction. False when the call is over.
+   */
+  async #retryAfterAttachConflict(): Promise<boolean> {
+    this.#retryAttach = false;
+    const delay = attachConflictDelayMs(++this.#attachConflicts);
+    if (delay === null) {
+      this.#fail("error", classifyLiveError(new Error("another client is already connected")));
+      return false;
+    }
+    this.#opts.handlers.onState("reconnecting");
+    this.#connected = false;
+    this.#session?.detach();
+    await new Promise((r) => setTimeout(r, delay));
+    if (this.#ended) return false;
+    try {
+      await this.#connectWebSocket();
+    } catch (err) {
+      if (this.#ended) return false;
+      if (err instanceof Error && isAttachConflict(err.message)) {
+        this.#retryAttach = true;
+        return this.#retryAfterAttachConflict();
+      }
+      this.#fail("disconnected", classifyLiveError(err));
+      return false;
+    }
+    if (this.#ended) return false;
+    this.#opts.handlers.onState("live");
+    return true;
   }
 
   /** detach() then connect again to the same interaction with the same token (S13), in the current mode. */
@@ -357,6 +402,10 @@ export class LiveCall {
       this.#finished = true;
     },
     onError: ({ code, message }) => {
+      if (this.#mode === "websocket" && isAttachConflict(message)) {
+        this.#retryAttach = true;
+        return;
+      }
       this.#fatal = classifyLiveError(new Error(message), code);
     },
   };

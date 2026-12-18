@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { LiveCallError } from "./errors.js";
-import { preferredTransport, rememberWebRtcFailure, resetTransportMemory, shouldFallbackToWebSocket } from "./transport.js";
+import {
+  attachConflictDelayMs,
+  isAttachConflict,
+  preferredTransport,
+  rememberWebRtcFailure,
+  resetTransportMemory,
+  shouldFallbackToWebSocket,
+} from "./transport.js";
 
 /** Same shape as the SDK's APIWebRTCError (message + optional httpStatus/closeCode). */
 function webrtcError(message: string, extra: { httpStatus?: number; closeCode?: number } = {}): Error {
@@ -51,5 +58,21 @@ describe("transport memory", () => {
     expect(preferredTransport()).toBe("websocket");
     resetTransportMemory();
     expect(preferredTransport()).toBe("webrtc");
+  });
+});
+
+// Google sometimes registers the failed WebRTC attempt server-side, so the WebSocket fallback is
+// rejected with this error until that ghost client is dropped (L16).
+describe("isAttachConflict", () => {
+  it.each(["another client is already connected", "Another client is already connected to this interaction."])(
+    "is true for %s",
+    (m) => expect(isAttachConflict(m)).toBe(true),
+  );
+  it.each(["quota exceeded", "Invalid auth token.", ""])("is false for %s", (m) => expect(isAttachConflict(m)).toBe(false));
+});
+
+describe("attachConflictDelayMs", () => {
+  it("backs off 3, 6, 9, 12 s and then gives up", () => {
+    expect([1, 2, 3, 4, 5].map(attachConflictDelayMs)).toEqual([3000, 6000, 9000, 12000, null]);
   });
 });

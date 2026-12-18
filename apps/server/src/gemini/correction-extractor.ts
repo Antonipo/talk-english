@@ -95,8 +95,13 @@ function parseCorrections(text: string | undefined): MistakeInput[] {
   });
 }
 
-/** "three → three" is not a correction (case, spacing and punctuation ignored). */
+/** "three → three" is not a correction; case marks stress ("comFORtable" → "COMfortable"), so keep it there. */
 function isNoOp(m: MistakeInput): boolean {
-  const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim();
+  const keepCase = m.category === "pronunciation" && /\p{Ll}\p{Lu}|\p{Lu}{2}/u.test(`${m.said} ${m.correct}`);
+  const norm = (t: string) =>
+    (keepCase ? t : t.toLowerCase())
+      .replace(/’/g, "'")
+      .replace(/[^\p{L}\p{N}'-]+/gu, " ")
+      .trim();
   return norm(m.said) === norm(m.correct);
 }

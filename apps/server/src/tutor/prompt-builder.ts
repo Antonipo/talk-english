@@ -23,7 +23,7 @@ const LEVEL_GUIDANCE: Record<Level, string> = {
   A2: "The learner is at CEFR A2 (elementary). Use very common everyday words and short, simple sentences, mostly in the present and past simple. Speak slowly and clearly, with small pauses between ideas. Avoid idioms and phrasal verbs. If the learner seems lost, rephrase more simply or offer two options to choose from.",
   B1: "The learner is at CEFR B1 (intermediate). Use everyday vocabulary and clear sentences with common tenses. Speak a little slower than natural speed, clearly. Introduce an occasional useful phrase or common idiom and explain it briefly if needed.",
   B2: "The learner is at CEFR B2 (upper intermediate). Use natural, varied vocabulary, including common idioms and phrasal verbs. Speak at a natural pace with clear articulation. Encourage longer answers with opinions, reasons and examples.",
-  C1: "The learner is at CEFR C1 (advanced). Speak at a natural pace, like a native speaker, with rich and nuanced vocabulary, idioms and complex structures. Push for precision and natural collocations, and focus pronunciation corrections on subtle sounds, word stress and intonation.",
+  C1: "The learner is at CEFR C1 (advanced). Speak at a natural pace, like a native speaker, with rich and nuanced vocabulary, idioms and complex structures. Use precise wording and natural collocations in your own replies, and focus pronunciation corrections on subtle sounds, word stress and intonation.",
 };
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();

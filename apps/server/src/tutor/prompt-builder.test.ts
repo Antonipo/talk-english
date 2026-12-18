@@ -60,6 +60,7 @@ describe("buildSystemInstruction", () => {
       expect(p).toContain("at most two issues in total");
       expect(p).not.toContain("(at most two)");
       expect(p).not.toContain("subtle errors and more natural ways to say things");
+      expect(p).not.toMatch(/push for precision/i);
     }
   });
 

@@ -67,6 +67,18 @@ describe("GeminiCorrectionExtractor", () => {
     ]);
   });
 
+  // Case marks word stress, a priority of the prompt; hyphens split syllables (L17).
+  it.each([
+    ["pronunciation", "comFORtable", "COMfortable"],
+    ["pronunciation", "com-FOR-ta-ble", "COM-for-ta-ble"],
+    ["grammar", "its", "it's"],
+    ["pronunciation", "live", "leave"],
+  ] as const)("keeps the real %s correction %s → %s", async (category, said, correct) => {
+    const item = { category, said, correct, tip: "Tip." };
+    const { client } = fakeClient(async () => ({ text: JSON.stringify([item]) }));
+    expect(await extractor(client).extract(turn)).toEqual([item]);
+  });
+
   // A non-correction like "three → three" (said and correct only differ in case/space/punctuation) is noise (L15).
   it("drops items whose said and correct are the same text", async () => {
     const { client } = fakeClient(async () => ({

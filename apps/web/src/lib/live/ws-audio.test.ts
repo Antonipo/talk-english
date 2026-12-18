@@ -99,6 +99,47 @@ describe("WsAudio", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("resolves start() immediately when resume wins and leaves only the pump interval", async () => {
+    const audio = new WsAudio({ stream: {} as MediaStream, send: () => {} });
+    release();
+    await audio.start();
+    expect(vi.getTimerCount()).toBe(1);
+    await audio.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("waits at most 300 ms for a resume that never settles", async () => {
+    const audio = new WsAudio({ stream: {} as MediaStream, send: () => {} });
+    let done = false;
+    void audio.start().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(299);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+    await audio.close();
+  });
+
+  it("does not stack gesture listeners and ignores gestures after close()", async () => {
+    resumeShouldFail = true;
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const audio = new WsAudio({ stream: {} as MediaStream, send: () => {} });
+    release();
+    await audio.start();
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new Event("pointerdown"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(add).toHaveBeenCalledTimes(4);
+    expect(remove).not.toHaveBeenCalled();
+    await audio.close();
+    expect(remove).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(vi.getTimerCount()).toBe(0);
+    const calls = contexts.map((c) => c.resumeCalls);
+    document.dispatchEvent(new Event("keydown"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contexts.map((c) => c.resumeCalls)).toEqual(calls);
+  });
+
   it("keeps listening for gestures until the audio is actually running", async () => {
     resumeShouldFail = true;
     const audio = new WsAudio({ stream: {} as MediaStream, send: () => {} });

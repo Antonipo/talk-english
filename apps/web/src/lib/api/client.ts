@@ -11,6 +11,8 @@ import {
   type ScenariosResponse,
   type SessionDetail,
   type SessionSummary,
+  type TurnInput,
+  type TurnResponse,
 } from "@talk-english/shared";
 
 export type ApiRequestErrorCode = ApiErrorCode | "network_error";
@@ -78,6 +80,9 @@ export const api = {
   createSession: (req: CreateSessionRequest) => request<CreateSessionResponse>("POST", "/api/sessions", req),
   reportMistake: (sessionId: string, mistake: MistakeInput) =>
     request<Mistake>("POST", `/api/sessions/${id(sessionId)}/mistakes`, mistake),
+  /** Sends one learner/tutor exchange; the server extracts and stores the tutor's corrections (S15). */
+  submitTurn: (sessionId: string, turn: TurnInput) =>
+    request<TurnResponse>("POST", `/api/sessions/${id(sessionId)}/turns`, turn),
   endSession: (sessionId: string, req: EndSessionRequest) =>
     request<SessionSummary>("POST", `/api/sessions/${id(sessionId)}/end`, req),
   listSessions: (limit = 20) => request<{ sessions: SessionSummary[] }>("GET", `/api/sessions?limit=${limit}`),

@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { reportMistakeDeclaration } from "@talk-english/shared";
 import type { ThinkingLevel } from "../config.js";
-import { QuotaExceededError, UpstreamError } from "../errors.js";
+import { toGeminiError } from "./upstream-error.js";
 
 export interface LiveSessionInput {
   systemInstruction: string;
@@ -63,17 +63,7 @@ export class GeminiLiveGateway implements LiveSessionGateway {
 
       return { interactionId: interaction.id, authToken: token.auth_token, expiresAt: token.expires_at ?? requestedExpiry };
     } catch (err) {
-      throw this.#mapError(err);
+      throw toGeminiError(err, this.#options.apiKey, "Could not start the Gemini session. Please try again.");
     }
-  }
-
-  #mapError(err: unknown): Error {
-    const status = typeof err === "object" && err !== null && "status" in err ? (err as { status: unknown }).status : undefined;
-    const raw = err instanceof Error ? err.message : String(err);
-    const detail = `${status === undefined ? "" : `status ${String(status)}: `}${raw}`
-      .replaceAll(this.#options.apiKey, "[redacted]")
-      .slice(0, 500);
-    if (status === 429 || /RESOURCE_EXHAUSTED/.test(raw)) return new QuotaExceededError(detail);
-    return new UpstreamError("Could not start the Gemini session. Please try again.", detail);
   }
 }

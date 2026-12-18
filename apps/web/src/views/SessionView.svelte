@@ -8,18 +8,22 @@
   import type { LiveCallError } from "../lib/live/errors.js";
   import type { LiveCall, LiveCallState, LiveTransport } from "../lib/live/live-call.js";
   import type { TranscriptRow } from "../lib/live/transcript.js";
+  import type { Turn } from "../lib/live/turns.js";
+  import { CorrectionList, type CorrectionItem } from "../lib/session/corrections.js";
   import { SessionGuard, type GuardSnapshot } from "../lib/session/guards.js";
   import { ensureConfig, go, type SessionSetup } from "../lib/state/app.svelte.js";
 
   let { setup }: { setup: SessionSetup } = $props();
 
   const SPEAKING_WINDOW_MS = 1200;
+  /** On End, wait this long for in-flight turn extractions so the summary includes them. */
+  const TURN_DRAIN_MS = 4000;
 
   let phase = $state<"starting" | "live" | "ending" | "failed">("starting");
   let callState = $state<LiveCallState>("connecting");
   let transport = $state<LiveTransport>("webrtc");
   let rows = $state.raw<readonly TranscriptRow[]>([]);
-  let corrections = $state.raw<{ key: number; mistake: MistakeInput }[]>([]);
+  let corrections = $state.raw<readonly CorrectionItem[]>([]);
   let muted = $state(false);
   let lastModelAt = $state(0);
   let now = $state(Date.now());
@@ -32,7 +36,23 @@
   let guard: SessionGuard | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let finishing = false;
-  let nextKey = 0;
+  const correctionList = new CorrectionList(30);
+  const pendingTurns = new Set<Promise<void>>();
+
+  /** Both the report_mistake tool and the transcript extractor feed the panel; duplicates are dropped. */
+  function showCorrections(mistakes: readonly MistakeInput[]): void {
+    if (correctionList.add(mistakes)) corrections = correctionList.items;
+  }
+
+  /** Fire-and-forget (S15): a failed extraction is logged and never affects the call. */
+  function submitTurn(id: string, turn: Turn): void {
+    const p: Promise<void> = api
+      .submitTurn(id, turn)
+      .then((r) => showCorrections(r.mistakes))
+      .catch((err: unknown) => console.warn("Could not extract corrections from the last turn", err))
+      .finally(() => pendingTurns.delete(p));
+    pendingTurns.add(p);
+  }
 
   const speaking = $derived(phase === "live" && callState === "live" && now - lastModelAt < SPEAKING_WINDOW_MS);
   const status = $derived.by(() => {
@@ -79,7 +99,8 @@
           onTranscript: (r) => (rows = r),
           onUserActivity: () => guard?.noteUserSpeech(),
           onModelActivity: () => (lastModelAt = Date.now()),
-          onMistake: (mistake) => (corrections = [{ key: nextKey++, mistake }, ...corrections].slice(0, 30)),
+          onMistake: (mistake) => showCorrections([mistake]),
+          onTurn: (turn) => submitTurn(id, turn),
           onFatal: (reason: "error" | "disconnected", err: LiveCallError) => void finish(reason, friendlyError(err).message),
         },
       });
@@ -107,9 +128,12 @@
     clearInterval(timer);
     guard?.stop();
     const durationSeconds = guard?.tick().elapsedSeconds ?? 0;
-    await call?.end();
+    await call?.end(); // flushes the last turn into pendingTurns
     const id = sessionId;
     if (!id) return go({ name: "home" });
+    if (pendingTurns.size > 0) {
+      await Promise.race([Promise.allSettled([...pendingTurns]), new Promise((r) => setTimeout(r, TURN_DRAIN_MS))]);
+    }
     try {
       await api.endSession(id, { durationSeconds, endReason: reason });
     } catch (err) {

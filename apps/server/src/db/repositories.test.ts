@@ -103,6 +103,25 @@ describe("MistakeRepository", () => {
     expect(mistakes.listBySession("s1").map((x) => x.correct)).toEqual(["three", "he goes"]);
   });
 
+  it("insertIfAbsent dedupes per session by category + case/whitespace-insensitive correct form", () => {
+    start("s1", "2026-01-01T10:00:00.000Z");
+    start("s2", "2026-01-01T11:00:00.000Z");
+    const at = "2026-01-01T10:01:00.000Z";
+    const first = mistakes.insertIfAbsent("s1", { category: "grammar", said: "we go", correct: "we went", tip: "Past tense." }, at);
+    expect(first.created).toBe(true);
+    expect(first.mistake).toMatchObject({ sessionId: "s1", correct: "we went" });
+
+    const dup = mistakes.insertIfAbsent("s1", { category: "grammar", said: "we goes", correct: "  We WENT ", tip: "Other tip." }, at);
+    expect(dup).toEqual({ mistake: first.mistake, created: false });
+    expect(mistakes.listBySession("s1")).toHaveLength(1);
+
+    // Same correct form in another category or another session is not a duplicate.
+    expect(mistakes.insertIfAbsent("s1", { category: "vocabulary", said: "we go", correct: "we went", tip: "t" }, at).created).toBe(true);
+    expect(mistakes.insertIfAbsent("s2", { category: "grammar", said: "we go", correct: "we went", tip: "t" }, at).created).toBe(true);
+    expect(mistakes.listBySession("s1")).toHaveLength(2);
+    expect(mistakes.listBySession("s2")).toHaveLength(1);
+  });
+
   it("rejects mistakes for unknown sessions (foreign key)", () => {
     expect(() =>
       mistakes.insert("ghost", { category: "grammar", said: "a", correct: "b", tip: "c" }, "2026-01-01T10:00:00.000Z"),

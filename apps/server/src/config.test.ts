@@ -17,6 +17,7 @@ describe("loadConfig", () => {
       geminiModel: "gemini-live-duplex-1",
       geminiVoice: "Fola",
       thinkingLevel: "low",
+      extractionModel: "gemini-flash-lite-latest",
     });
     expect(toAppConfig(c)).toEqual({ maxSessionMinutes: 20, inactivityWarnSeconds: 30, inactivityEndSeconds: 45 });
   });
@@ -29,7 +30,9 @@ describe("loadConfig", () => {
       THINKING_LEVEL: "high",
       STATIC_DIR: "",
       DATA_DIR: "/data",
+      EXTRACTION_MODEL: "gemini-flash-lite",
     });
+    expect(c.extractionModel).toBe("gemini-flash-lite");
     expect(c.port).toBe(9000);
     expect(c.maxSessionMinutes).toBe(10);
     expect(c.thinkingLevel).toBe("high");

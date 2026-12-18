@@ -14,6 +14,7 @@ services:
       INACTIVITY_END_SECONDS: ${INACTIVITY_END_SECONDS:-45}
       GEMINI_VOICE: ${GEMINI_VOICE:-Fola}
       THINKING_LEVEL: ${THINKING_LEVEL:-low}
+      EXTRACTION_MODEL: ${EXTRACTION_MODEL:-gemini-flash-lite-latest}
     volumes:
       - talk-data:/data
     read_only: true

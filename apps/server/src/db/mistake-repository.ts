@@ -22,6 +22,7 @@ interface RecurringRow {
 export class MistakeRepository {
   readonly #insert: StatementSync;
   readonly #bySession: StatementSync;
+  readonly #duplicate: StatementSync;
   readonly #recurring: StatementSync;
 
   constructor(db: DatabaseSync) {
@@ -29,6 +30,9 @@ export class MistakeRepository {
       "INSERT INTO mistakes (session_id, category, said, correct, tip, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *",
     );
     this.#bySession = db.prepare("SELECT * FROM mistakes WHERE session_id = ? ORDER BY id");
+    this.#duplicate = db.prepare(
+      "SELECT * FROM mistakes WHERE session_id = ? AND category = ? AND lower(trim(correct)) = lower(trim(?)) ORDER BY id LIMIT 1",
+    );
     // SQLite "bare column" semantics: with MAX(id), the other non-aggregated columns
     // come from the row holding the max, i.e. the latest occurrence of each group.
     this.#recurring = db.prepare(`
@@ -42,6 +46,18 @@ export class MistakeRepository {
   /** Throws if the session does not exist (foreign key). */
   insert(sessionId: string, m: MistakeInput, createdAt: string): Mistake {
     return toMistake(this.#insert.get(sessionId, m.category, m.said, m.correct, m.tip, createdAt) as unknown as MistakeRow);
+  }
+
+  /**
+   * Inserts unless the session already has the same correction (category + case/whitespace-insensitive
+   * `correct`), in which case the existing row is returned. node:sqlite is synchronous, so the check
+   * and the insert cannot interleave with another request.
+   */
+  insertIfAbsent(sessionId: string, m: MistakeInput, createdAt: string): { mistake: Mistake; created: boolean } {
+    // SAFETY: SELECT * on `mistakes` yields exactly the MistakeRow columns, or undefined when no row matches.
+    const existing = this.#duplicate.get(sessionId, m.category, m.correct) as unknown as MistakeRow | undefined;
+    if (existing) return { mistake: toMistake(existing), created: false };
+    return { mistake: this.insert(sessionId, m, createdAt), created: true };
   }
 
   listBySession(sessionId: string): Mistake[] {

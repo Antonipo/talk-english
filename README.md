@@ -48,9 +48,16 @@ Browser ──WebRTC (Opus audio)──► gemini-live-duplex-1
   screen then shows "Fallback connection".
 - Your API key stays in the container. The browser only gets a token that is
   scoped to one conversation and expires shortly after it.
-- The tutor calls a `report_mistake` tool for every correction. Each one shows
-  up in the corrections panel and is saved. Your most frequent mistakes are fed
-  into the next session's prompt so the tutor can review them.
+- Corrections are extracted from the conversation transcript. After each tutor
+  turn the browser sends your sentence and the tutor's reply to the container,
+  and a small text model (`EXTRACTION_MODEL`, Flash-Lite by default) lists the
+  corrections the tutor actually gave. They appear in the corrections panel
+  about 1–2 s later and are saved. This is needed because Duplex 1 does not
+  reliably call tools; each turn costs a tiny extra text request (a few hundred
+  tokens). The `report_mistake` tool is still declared, and if the tutor does
+  call it, the correction is shown and saved too, never twice. Your most
+  frequent mistakes are fed into the next session's prompt so the tutor can
+  review them.
 
 ## Modes
 
@@ -82,6 +89,7 @@ The model bills by **connected time**, including silence.
 | `INACTIVITY_END_SECONDS` | `45` | Silence before auto-end |
 | `GEMINI_VOICE` | `Fola` | Preset tutor voice |
 | `THINKING_LEVEL` | `low` | `low` / `medium` / `high` (lower = faster tool calls) |
+| `EXTRACTION_MODEL` | `gemini-flash-lite-latest` | Text model that extracts corrections from each transcript turn |
 
 ## Data
 

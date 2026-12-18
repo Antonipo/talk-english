@@ -21,6 +21,8 @@ const EnvSchema = z
     GEMINI_MODEL: z.string().default("gemini-live-duplex-1"),
     GEMINI_VOICE: z.string().default("Fola"),
     THINKING_LEVEL: z.enum(THINKING_LEVELS).default("low"),
+    // Small text model that extracts corrections from each transcript turn (S15).
+    EXTRACTION_MODEL: z.string().default("gemini-flash-lite-latest"),
   })
   .refine((e) => e.INACTIVITY_END_SECONDS > e.INACTIVITY_WARN_SECONDS, {
     message: "must be greater than INACTIVITY_WARN_SECONDS",
@@ -40,6 +42,7 @@ export interface ServerConfig {
   geminiModel: string;
   geminiVoice: string;
   thinkingLevel: ThinkingLevel;
+  extractionModel: string;
 }
 
 export class ConfigError extends Error {
@@ -70,6 +73,7 @@ export function loadConfig(env: Record<string, string | undefined>): ServerConfi
     geminiModel: e.GEMINI_MODEL,
     geminiVoice: e.GEMINI_VOICE,
     thinkingLevel: e.THINKING_LEVEL,
+    extractionModel: e.EXTRACTION_MODEL,
   };
 }
 

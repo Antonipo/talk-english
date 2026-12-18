@@ -38,6 +38,7 @@ function build(staticDir?: string) {
     mistakes: new MistakeRepository(db),
     catalog,
     gateway,
+    extractor: { extract: async () => [] },
     maxSessionMinutes: 20,
   });
   return createApp({
@@ -228,10 +229,12 @@ describe("mistakes", () => {
   });
 
   it("recurring endpoint groups and limits", async () => {
+    // The same correction is stored once per session (S15 dedupe), so it recurs across two sessions.
     const { body } = await createSession();
+    const other = await createSession();
     const url = `/api/sessions/${body.sessionId}/mistakes`;
     await app.request(url, json(validMistake));
-    await app.request(url, json({ ...validMistake, said: "free" }));
+    await app.request(`/api/sessions/${other.body.sessionId}/mistakes`, json({ ...validMistake, said: "free" }));
     await app.request(url, json({ category: "grammar", said: "he go", correct: "he goes", tip: "Add -s." }));
     const r = (await (await app.request("/api/mistakes/recurring?limit=1")).json()) as { mistakes: unknown[] };
     expect(r.mistakes).toEqual([{ category: "pronunciation", correct: "three", said: "free", tip: validMistake.tip, count: 2 }]);

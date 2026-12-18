@@ -1,0 +1,93 @@
+import { GoogleGenAI } from "@google/genai";
+import { MISTAKE_CATEGORIES, MistakeInputSchema, type MistakeInput } from "@talk-english/shared";
+import { UpstreamError } from "../errors.js";
+import { toGeminiError } from "./upstream-error.js";
+
+export interface TurnText {
+  learner: string;
+  tutor: string;
+}
+
+/** Port: finds the corrections the tutor gave in one exchange (S15). */
+export interface CorrectionExtractor {
+  extract(input: TurnText): Promise<MistakeInput[]>;
+}
+
+export interface GeminiExtractorOptions {
+  apiKey: string;
+  model: string;
+}
+
+/** The slice of the SDK client we use (injectable for tests). */
+export type GenerateContentClient = Pick<GoogleGenAI, "models">;
+
+const FAILURE_MESSAGE = "Could not analyse the last exchange for corrections.";
+
+const SYSTEM_INSTRUCTION = `You read one exchange between an English learner and their English tutor.
+Extract ONLY corrections the tutor explicitly gave the learner in this exchange (pronunciation, grammar or vocabulary).
+For each correction:
+- category: "pronunciation", "grammar" or "vocabulary".
+- said: what the learner said, or how it sounded.
+- correct: the corrected form the tutor gave.
+- tip: one short tip (max 20 words) based on the tutor's explanation.
+Return [] when the tutor gave no correction. Never invent corrections the tutor did not give, even if the learner made other mistakes.`;
+
+const RESPONSE_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      category: { type: "string", enum: [...MISTAKE_CATEGORIES] },
+      said: { type: "string" },
+      correct: { type: "string" },
+      tip: { type: "string" },
+    },
+    required: ["category", "said", "correct", "tip"],
+  },
+} as const;
+
+/** Small text model with structured JSON output; deterministic (temperature 0). */
+export class GeminiCorrectionExtractor implements CorrectionExtractor {
+  readonly #options: GeminiExtractorOptions;
+  readonly #client: GenerateContentClient;
+
+  constructor(options: GeminiExtractorOptions, client?: GenerateContentClient) {
+    this.#options = options;
+    this.#client = client ?? new GoogleGenAI({ apiKey: options.apiKey });
+  }
+
+  async extract({ learner, tutor }: TurnText): Promise<MistakeInput[]> {
+    let text: string | undefined;
+    try {
+      const response = await this.#client.models.generateContent({
+        model: this.#options.model,
+        contents: `Learner said:\n${learner}\n\nTutor replied:\n${tutor}`,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseJsonSchema: RESPONSE_SCHEMA,
+        },
+      });
+      text = response.text;
+    } catch (err) {
+      throw toGeminiError(err, this.#options.apiKey, FAILURE_MESSAGE);
+    }
+    return parseCorrections(text);
+  }
+}
+
+/** Keeps only items that satisfy the shared contract; anything not a JSON array is an upstream failure. */
+function parseCorrections(text: string | undefined): MistakeInput[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(text ?? "");
+  } catch {
+    throw new UpstreamError(FAILURE_MESSAGE, "extraction model returned non-JSON output");
+  }
+  if (!Array.isArray(data)) throw new UpstreamError(FAILURE_MESSAGE, "extraction model did not return a JSON array");
+  return data.flatMap((item) => {
+    const parsed = MistakeInputSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}

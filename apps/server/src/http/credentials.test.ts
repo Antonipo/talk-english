@@ -41,6 +41,7 @@ function build(opts: { maxSessionMinutes?: number; failWith?: unknown } = {}) {
     mistakes: new MistakeRepository(db),
     catalog,
     gateway,
+    extractor: { extract: async () => [] },
     maxSessionMinutes,
     now: () => NOW,
   });

@@ -4,6 +4,7 @@ import { loadScenarioCatalog } from "./content/scenario-catalog.js";
 import { databaseFile, openDatabase } from "./db/database.js";
 import { MistakeRepository } from "./db/mistake-repository.js";
 import { SessionRepository } from "./db/session-repository.js";
+import { GeminiCorrectionExtractor } from "./gemini/correction-extractor.js";
 import { GeminiLiveGateway } from "./gemini/live-session-gateway.js";
 import { createApp } from "./http/app.js";
 import { SessionService } from "./services/session-service.js";
@@ -23,6 +24,7 @@ function main(): void {
       voice: config.geminiVoice,
       thinkingLevel: config.thinkingLevel,
     }),
+    extractor: new GeminiCorrectionExtractor({ apiKey: config.geminiApiKey, model: config.extractionModel }),
     maxSessionMinutes: config.maxSessionMinutes,
   });
   const app = createApp({ service, catalog, appConfig: toAppConfig(config), staticDir: config.staticDir });

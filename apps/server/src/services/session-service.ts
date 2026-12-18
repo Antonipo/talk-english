@@ -9,11 +9,13 @@ import type {
   Scenario,
   SessionDetail,
   SessionSummary,
+  TurnInput,
 } from "@talk-english/shared";
 import type { ScenarioCatalog } from "../content/scenario-catalog.js";
 import type { MistakeRepository } from "../db/mistake-repository.js";
 import type { SessionRecord, SessionRepository } from "../db/session-repository.js";
 import { NotFoundError } from "../errors.js";
+import type { CorrectionExtractor } from "../gemini/correction-extractor.js";
 import type { LiveSessionGateway } from "../gemini/live-session-gateway.js";
 import { buildSystemInstruction } from "../tutor/prompt-builder.js";
 
@@ -27,6 +29,7 @@ export interface SessionServiceDeps {
   mistakes: MistakeRepository;
   catalog: ScenarioCatalog;
   gateway: LiveSessionGateway;
+  extractor: CorrectionExtractor;
   maxSessionMinutes: number;
   now?: () => Date;
   newId?: () => string;
@@ -69,9 +72,28 @@ export class SessionService {
     return { sessionId, ...live, maxSessionMinutes };
   }
 
+  /**
+   * Tool path (report_mistake). A correction already stored for this session (same category and
+   * correct form, e.g. extracted from the transcript first) is not stored again: the existing row
+   * is returned, so the caller still gets a valid Mistake.
+   */
   addMistake(sessionId: string, input: MistakeInput): Mistake {
     this.#require(sessionId);
-    return this.#d.mistakes.insert(sessionId, input, this.#d.now().toISOString());
+    return this.#d.mistakes.insertIfAbsent(sessionId, input, this.#d.now().toISOString()).mistake;
+  }
+
+  /**
+   * Transcript path (S15): extracts the corrections the tutor gave in one exchange and stores the
+   * new ones. Late turns after End are accepted. Returns only newly stored mistakes.
+   */
+  async processTurn(sessionId: string, turn: TurnInput): Promise<Mistake[]> {
+    this.#require(sessionId);
+    const extracted = await this.#d.extractor.extract(turn);
+    const createdAt = this.#d.now().toISOString();
+    return extracted.flatMap((m) => {
+      const r = this.#d.mistakes.insertIfAbsent(sessionId, m, createdAt);
+      return r.created ? [r.mistake] : [];
+    });
   }
 
   /** Ends the session; if it already ended, returns the stored summary unchanged. */

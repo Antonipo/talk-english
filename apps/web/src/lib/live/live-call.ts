@@ -9,6 +9,7 @@ import { classifyLiveError, classifyMicrophoneError, LiveCallError } from "./err
 import { routeEvent, type LiveEventHandlers } from "./event-router.js";
 import { Transcript, type TranscriptRow } from "./transcript.js";
 import { preferredTransport, rememberWebRtcFailure, shouldFallbackToWebSocket, type LiveTransport } from "./transport.js";
+import { TurnAccumulator, type Turn } from "./turns.js";
 import { WsAudio } from "./ws-audio.js";
 
 /** Only module that touches the Gemini SDK, the microphone and the audio output. */
@@ -24,6 +25,11 @@ export interface LiveCallHandlers {
   onUserActivity(): void;
   onModelActivity(): void;
   onMistake(mistake: MistakeInput): void;
+  /**
+   * A finished learner/tutor exchange from the transcript (S15), including the pending one flushed
+   * when the call ends. Same for both transports.
+   */
+  onTurn?(turn: Turn): void;
   /** The call dropped and cannot continue. Not called after `end()`. */
   onFatal(reason: "error" | "disconnected", error: LiveCallError): void;
 }
@@ -61,6 +67,7 @@ export class LiveCall {
   readonly #opts: LiveCallOptions;
   readonly #ai: GoogleGenAI;
   readonly #transcript = new Transcript(50);
+  readonly #turns: TurnAccumulator;
   #mode: LiveTransport = preferredTransport();
   #stream: MediaStream | null = null;
   #audio: HTMLAudioElement | null = null;
@@ -78,6 +85,7 @@ export class LiveCall {
   constructor(opts: LiveCallOptions) {
     this.#opts = opts;
     this.#ai = new GoogleGenAI({ apiKey: opts.authToken, apiVersion: "v1beta" });
+    this.#turns = new TurnAccumulator({ onTurn: (turn) => opts.handlers.onTurn?.(turn) });
   }
 
   get transport(): LiveTransport {
@@ -121,6 +129,7 @@ export class LiveCall {
 
   async #doEnd(): Promise<void> {
     this.#ended = true;
+    this.#turns.flush();
     // Stop the 100 ms sender before completing so no audio follows the completion request.
     const wsAudio = this.#wsAudio;
     this.#wsAudio = null;
@@ -317,15 +326,18 @@ export class LiveCall {
   readonly #handlers: LiveEventHandlers = {
     onTranscriptStart: ({ transcriptId, source }) => {
       this.#transcript.start(transcriptId, source);
+      this.#turns.start(transcriptId, source);
       this.#activity(source);
     },
     onTranscriptDelta: ({ transcriptId, type, text, source }) => {
       this.#transcript.delta(transcriptId, type, text, source);
+      this.#turns.delta(transcriptId, type, text, source);
       const row = this.#transcript.rows.find((r) => r.id === transcriptId);
       this.#activity(row?.source ?? source ?? "model");
     },
     onTranscriptStop: ({ transcriptId }) => {
       this.#transcript.stop(transcriptId);
+      this.#turns.stop(transcriptId);
       this.#opts.handlers.onTranscript(this.#transcript.rows);
     },
     onMistake: ({ callId, name, mistake }) => {
@@ -384,6 +396,7 @@ export class LiveCall {
     if (this.#ended) return;
     this.#ended = true;
     this.#endPromise = Promise.resolve();
+    this.#turns.flush();
     this.#session?.detach();
     this.#release();
     this.#opts.handlers.onFatal(reason, error);

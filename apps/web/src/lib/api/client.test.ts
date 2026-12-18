@@ -50,6 +50,17 @@ describe("api client — success", () => {
     await expect(call()).resolves.toEqual({ ok: true });
     expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method }));
   });
+
+  it("submitTurn POSTs the turn as JSON and returns the new mistakes", async () => {
+    const mistake = { id: 1, sessionId: "s 1", category: "grammar", said: "we go", correct: "we went", tip: "Past.", createdAt: "x" };
+    const fetch = mockFetch(jsonResponse(200, { mistakes: [mistake] }));
+    await expect(api.submitTurn("s 1", { learner: "we go", tutor: "we went" })).resolves.toEqual({ mistakes: [mistake] });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe("/api/sessions/s%201/turns");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+    expect(JSON.parse(String(init?.body))).toEqual({ learner: "we go", tutor: "we went" });
+  });
 });
 
 describe("api client — errors", () => {

@@ -8,6 +8,7 @@ import {
   CreateSessionRequestSchema,
   EndSessionRequestSchema,
   MistakeInputSchema,
+  TurnInputSchema,
   type ApiError,
   type ApiErrorCode,
   type AppConfig,
@@ -87,6 +88,10 @@ export function createApp({ service, catalog, appConfig, staticDir, log = consol
   app.post("/api/sessions/:id/mistakes", async (c) => {
     const input = await jsonBody(c, MistakeInputSchema);
     return c.json(service.addMistake(c.req.param("id"), input), 201);
+  });
+  app.post("/api/sessions/:id/turns", async (c) => {
+    const turn = await jsonBody(c, TurnInputSchema);
+    return c.json({ mistakes: await service.processTurn(c.req.param("id"), turn) });
   });
   app.post("/api/sessions/:id/end", async (c) => {
     const req = await jsonBody(c, EndSessionRequestSchema);

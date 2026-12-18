@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import type { RecurringMistake, Scenario } from "@talk-english/shared";
+import { buildSystemInstruction } from "./prompt-builder.js";
+
+// Copied verbatim from the Gemini Live Duplex docs; must match exactly.
+const BACKCHANNEL = [
+  "Model backchannel frequency: LOW.",
+  '- Do not emit mid-turn backchannels (e.g., "mm-hmm", "yeah", "right") while the user is speaking; remain completely silent until the user finishes their turn (unless explicitly asked to echo or confirm).',
+].join("\n");
+const INTERRUPTION = [
+  "Model interruption frequency: LOW.",
+  "- Never interrupt the user mid-turn, finish their sentences, or chime in during pauses or stalls\u2014even if they state a factual error, planning contradiction, or safety hazard. Always wait until the user completely finishes their turn before responding (unless the user explicitly instructs you to interrupt or count down together).",
+].join("\n");
+
+const scenario: Scenario = {
+  id: "job-interview",
+  title: "Job interview",
+  emoji: "💼",
+  description: "Practice a job interview.",
+  tutorRole: "a friendly hiring manager at a software company",
+  learnerGoal: "introduce yourself and talk about your experience",
+};
+
+const mistakes: RecurringMistake[] = [
+  { category: "pronunciation", correct: "three", said: "tree", tip: "Put your tongue between your teeth.", count: 4 },
+  { category: "grammar", correct: "she goes", said: "she go", tip: "Add -s for he/she/it.", count: 2 },
+];
+
+describe("buildSystemInstruction", () => {
+  it("ends with the verbatim backchannel and interruption knobs, in order, after a blank line", () => {
+    const p = buildSystemInstruction({ level: "B1", mode: "free", recurringMistakes: [] });
+    expect(p.endsWith(`\n\n${BACKCHANNEL}\n\n${INTERRUPTION}`)).toBe(true);
+    expect(p.split("Model backchannel frequency").length).toBe(2);
+    expect(p.split("Model interruption frequency").length).toBe(2);
+    expect(p).toContain("stalls\u2014even");
+  });
+
+  it("greets first, keeps turns short and asks questions", () => {
+    const p = buildSystemInstruction({ level: "B1", mode: "free", recurringMistakes: [] });
+    expect(p).toMatch(/greet the learner/i);
+    expect(p).toMatch(/speak first|as soon as the session starts/i);
+    expect(p).toMatch(/1\u20133 sentences/);
+    expect(p).toMatch(/question/i);
+    expect(p).toMatch(/only English/i);
+  });
+
+  it("describes the correction policy and the report_mistake tool", () => {
+    const p = buildSystemInstruction({ level: "B2", mode: "free", recurringMistakes: [] });
+    expect(p).toContain("`report_mistake`");
+    expect(p).toMatch(/finished speaking/i);
+    expect(p).toMatch(/at most the one or two most important/i);
+    expect(p).toMatch(/pronunciation first/i);
+    expect(p).toMatch(/accent features that do not affect intelligibility/i);
+    expect(p).toMatch(/clearly and slowly/i);
+  });
+
+  it.each([
+    ["A2", /A2/],
+    ["B1", /B1/],
+    ["B2", /B2/],
+    ["C1", /C1/],
+  ] as const)("adapts guidance to level %s", (level, re) => {
+    const p = buildSystemInstruction({ level, mode: "free", recurringMistakes: [] });
+    expect(p).toMatch(re);
+    for (const other of ["A2", "B1", "B2", "C1"].filter((l) => l !== level)) {
+      expect(p).not.toContain(`CEFR ${other}`);
+    }
+  });
+
+  it("gives distinct pacing for A2 and C1", () => {
+    const a2 = buildSystemInstruction({ level: "A2", mode: "free", recurringMistakes: [] });
+    const c1 = buildSystemInstruction({ level: "C1", mode: "free", recurringMistakes: [] });
+    expect(a2).toMatch(/slowly/i);
+    expect(c1).toMatch(/natural pace/i);
+  });
+
+  it("includes the scenario role, goal and in-character correction rule in roleplay", () => {
+    const p = buildSystemInstruction({ level: "B1", mode: "roleplay", scenario, recurringMistakes: [] });
+    expect(p).toContain(scenario.tutorRole);
+    expect(p).toContain(scenario.learnerGoal);
+    expect(p).toMatch(/stay in character/i);
+    expect(p).toContain("Quick tip:");
+    expect(p).toMatch(/greet the learner in character/i);
+  });
+
+  it("does not mention role-play details in free mode", () => {
+    const p = buildSystemInstruction({ level: "B1", mode: "free", scenario, recurringMistakes: [] });
+    expect(p).not.toContain(scenario.tutorRole);
+    expect(p).not.toContain("Quick tip:");
+  });
+
+  it("lists recurring mistakes only when present", () => {
+    const without = buildSystemInstruction({ level: "B1", mode: "free", recurringMistakes: [] });
+    expect(without).not.toMatch(/recurring mistakes/i);
+    const withM = buildSystemInstruction({ level: "B1", mode: "free", recurringMistakes: mistakes });
+    expect(withM).toMatch(/recurring mistakes/i);
+    expect(withM).toContain('"tree"');
+    expect(withM).toContain('"three"');
+    expect(withM).toContain("she go");
+    expect(withM).toMatch(/practice/i);
+    expect(withM.endsWith(INTERRUPTION)).toBe(true);
+  });
+
+  it("is pure (same input, same output)", () => {
+    const input = { level: "B2", mode: "roleplay", scenario, recurringMistakes: mistakes } as const;
+    expect(buildSystemInstruction(input)).toBe(buildSystemInstruction(input));
+  });
+});

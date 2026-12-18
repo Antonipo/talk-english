@@ -92,7 +92,7 @@ Requirements: Node ≥ 22.12 and pnpm 11.
 ```bash
 pnpm install
 export GEMINI_API_KEY=...
-pnpm dev:server   # API on :8787 (reads ../../content, writes ./data)
+pnpm dev:server   # API on 127.0.0.1:8787 (HOST=127.0.0.1 by default; the image sets 0.0.0.0)
 pnpm dev:web      # Vite on :5173, proxies /api to :8787
 pnpm test         # all unit tests
 pnpm typecheck

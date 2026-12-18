@@ -10,6 +10,8 @@ const EnvSchema = z
   .object({
     GEMINI_API_KEY: z.string({ error: "is required" }).trim().min(1, "is required"),
     PORT: int(1, 65_535, 8787),
+    // Loopback by default: a local run must not expose the API (and the key's quota) to the network.
+    HOST: z.string().default("127.0.0.1"),
     DATA_DIR: z.string().default("./data"),
     CONTENT_DIR: z.string().default("../../content"),
     STATIC_DIR: z.string().optional(),
@@ -28,6 +30,7 @@ const EnvSchema = z
 export interface ServerConfig {
   geminiApiKey: string;
   port: number;
+  host: string;
   dataDir: string;
   contentDir: string;
   staticDir: string | undefined;
@@ -57,6 +60,7 @@ export function loadConfig(env: Record<string, string | undefined>): ServerConfi
   return {
     geminiApiKey: e.GEMINI_API_KEY,
     port: e.PORT,
+    host: e.HOST,
     dataDir: e.DATA_DIR,
     contentDir: e.CONTENT_DIR,
     staticDir: e.STATIC_DIR,

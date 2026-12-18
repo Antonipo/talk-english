@@ -7,6 +7,7 @@ describe("loadConfig", () => {
     expect(c).toEqual({
       geminiApiKey: "k",
       port: 8787,
+      host: "127.0.0.1",
       dataDir: "./data",
       contentDir: "../../content",
       staticDir: undefined,

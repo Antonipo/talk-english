@@ -26,6 +26,7 @@ COPY --from=build /usr/local/bin/node /usr/local/bin/node
 ENV NODE_ENV=production \
     NODE_OPTIONS=--max-old-space-size=96 \
     PORT=8787 \
+    HOST=0.0.0.0 \
     DATA_DIR=/data \
     CONTENT_DIR=/app/content \
     STATIC_DIR=/app/public

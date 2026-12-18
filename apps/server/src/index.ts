@@ -27,7 +27,7 @@ function main(): void {
   });
   const app = createApp({ service, catalog, appConfig: toAppConfig(config), staticDir: config.staticDir });
 
-  const server = serve({ fetch: app.fetch, port: config.port, hostname: "0.0.0.0" }, (info) => {
+  const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
     console.log(`talk-english server listening on http://${info.address}:${info.port}`);
   });
 

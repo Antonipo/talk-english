@@ -1,0 +1,32 @@
+---
+services:
+  app:
+    build: .
+    image: talk-english:latest
+    container_name: talk-english
+    # Local-only: never expose the tutor (and your API quota) on the network.
+    ports:
+      - "127.0.0.1:${PORT:-8787}:8787"
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      MAX_SESSION_MINUTES: ${MAX_SESSION_MINUTES:-20}
+      INACTIVITY_WARN_SECONDS: ${INACTIVITY_WARN_SECONDS:-30}
+      INACTIVITY_END_SECONDS: ${INACTIVITY_END_SECONDS:-45}
+      GEMINI_VOICE: ${GEMINI_VOICE:-Fola}
+      THINKING_LEVEL: ${THINKING_LEVEL:-low}
+    volumes:
+      - talk-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    init: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  talk-data:

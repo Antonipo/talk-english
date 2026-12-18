@@ -1,0 +1,242 @@
+import { GoogleGenAI, InteractionWebRTCTransport, type InteractionWebRTCConnection } from "@google/genai";
+import type { MistakeInput } from "@talk-english/shared";
+import { classifyLiveError, classifyMicrophoneError, LiveCallError } from "./errors.js";
+import { routeEvent, type LiveEventHandlers } from "./event-router.js";
+import { Transcript, type TranscriptRow } from "./transcript.js";
+
+/** Only module that touches the Gemini SDK, the microphone and the audio element. */
+
+export type LiveCallState = "connecting" | "live" | "reconnecting";
+
+export interface LiveCallHandlers {
+  onState(state: LiveCallState): void;
+  onTranscript(rows: readonly TranscriptRow[]): void;
+  onUserActivity(): void;
+  onModelActivity(): void;
+  onMistake(mistake: MistakeInput): void;
+  /** The call dropped and cannot continue. Not called after `end()`. */
+  onFatal(reason: "error" | "disconnected", error: LiveCallError): void;
+}
+
+export interface LiveCallOptions {
+  interactionId: string;
+  authToken: string;
+  handlers: LiveCallHandlers;
+  /** Persists a mistake; called fire-and-forget. */
+  persistMistake(mistake: MistakeInput): Promise<unknown>;
+  maxReconnectAttempts?: number;
+  connectTimeoutMs?: number;
+  completeTimeoutMs?: number;
+}
+
+const AUDIO_CONSTRAINTS: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
+  Promise.race([p, new Promise<undefined>((resolve) => setTimeout(resolve, ms))]);
+
+export class LiveCall {
+  readonly #opts: LiveCallOptions;
+  readonly #ai: GoogleGenAI;
+  readonly #transcript = new Transcript(50);
+  #stream: MediaStream | null = null;
+  #audio: HTMLAudioElement | null = null;
+  #session: InteractionWebRTCConnection | null = null;
+  #muted = false;
+  #ended = false;
+  #endPromise: Promise<void> | null = null;
+  #reconnectRequested = false;
+  #finished = false;
+  #fatal: LiveCallError | null = null;
+
+  constructor(opts: LiveCallOptions) {
+    this.#opts = opts;
+    this.#ai = new GoogleGenAI({ apiKey: opts.authToken, apiVersion: "v1beta" });
+  }
+
+  /** Captures the microphone and connects. Rejects with a classified LiveCallError. */
+  async start(): Promise<void> {
+    this.#opts.handlers.onState("connecting");
+    try {
+      this.#stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS, video: false });
+    } catch (err) {
+      throw classifyMicrophoneError(err);
+    }
+    if (this.#ended) return this.#release();
+
+    const audio = document.createElement("audio");
+    audio.autoplay = true;
+    audio.hidden = true;
+    document.body.append(audio);
+    this.#audio = audio;
+
+    try {
+      await this.#connect();
+    } catch (err) {
+      this.#release();
+      throw classifyLiveError(err);
+    }
+    if (this.#ended) return;
+    this.#opts.handlers.onState("live");
+    void this.#run();
+  }
+
+  setMuted(muted: boolean): void {
+    this.#muted = muted;
+    this.#session?.transport.setAudioEnabled(!muted);
+  }
+
+  /** Completes the interaction (with timeout) and releases the microphone. Idempotent. */
+  end(): Promise<void> {
+    this.#endPromise ??= this.#doEnd();
+    return this.#endPromise;
+  }
+
+  async #doEnd(): Promise<void> {
+    this.#ended = true;
+    const session = this.#session;
+    if (session) {
+      const done = await withTimeout(
+        session.complete().then(() => true, () => false),
+        this.#opts.completeTimeoutMs ?? 3000,
+      );
+      if (!done) await withTimeout(session.cancel().catch(() => undefined), 1000);
+    }
+    this.#release();
+  }
+
+  async #connect(): Promise<void> {
+    if (!this.#stream || !this.#audio) throw new LiveCallError("upstream", "Call not initialised.");
+    const transport = new InteractionWebRTCTransport({ mediaStream: this.#stream, audioElement: this.#audio });
+    this.#session = await this.#ai.interactions.connect(
+      this.#opts.interactionId,
+      { transport, api_version: "v1beta" },
+      { timeout_ms: this.#opts.connectTimeoutMs ?? 30_000 },
+    );
+    this.#session.transport.setAudioEnabled(!this.#muted);
+    // end() ran while we were connecting: always complete what we opened (S9).
+    if (this.#ended) void this.#session.complete().catch(() => this.#session?.detach());
+  }
+
+  /** Receive loop with bounded reconnection on requires_reconnection or unexpected drops. */
+  async #run(): Promise<void> {
+    const maxAttempts = this.#opts.maxReconnectAttempts ?? 3;
+    let attempts = 0;
+    while (!this.#ended) {
+      this.#reconnectRequested = false;
+      let failure: unknown = null;
+      try {
+        const session = this.#session;
+        if (!session) break;
+        for await (const event of session.receive()) {
+          attempts = 0; // a healthy connection resets the drop budget
+          routeEvent(event, this.#handlers);
+          if (this.#ended || this.#fatal) break;
+        }
+      } catch (err) {
+        failure = err;
+      }
+      if (this.#ended) return;
+      if (this.#fatal) return this.#fail("error", this.#fatal);
+      if (this.#finished) {
+        return this.#fail("disconnected", new LiveCallError("upstream", "The tutor ended the conversation."));
+      }
+
+      // requires_reconnection, a clean close or a transport failure: resume the same interaction.
+      if (!this.#reconnectRequested) attempts++;
+      if (attempts > maxAttempts) {
+        return this.#fail("disconnected", classifyLiveError(failure ?? new Error("connection lost")));
+      }
+      const next = await this.#reconnect(attempts, maxAttempts, failure);
+      if (next === null) return;
+      attempts = next;
+    }
+  }
+
+  /** detach() then connect again to the same interaction with the same token (S13). */
+  async #reconnect(attempts: number, maxAttempts: number, failure: unknown): Promise<number | null> {
+    this.#opts.handlers.onState("reconnecting");
+    this.#session?.detach();
+    let lastError = failure;
+    for (let n = attempts; n <= maxAttempts; n++) {
+      try {
+        await this.#connect();
+        if (this.#ended) return null;
+        this.#opts.handlers.onState("live");
+        return n;
+      } catch (err) {
+        if (this.#ended) return null;
+        lastError = err;
+        await new Promise((r) => setTimeout(r, 500 * (n + 1)));
+      }
+    }
+    this.#fail("disconnected", classifyLiveError(lastError ?? new Error("connection lost")));
+    return null;
+  }
+
+  readonly #handlers: LiveEventHandlers = {
+    onTranscriptStart: ({ transcriptId, source }) => {
+      this.#transcript.start(transcriptId, source);
+      this.#activity(source);
+    },
+    onTranscriptDelta: ({ transcriptId, type, text, source }) => {
+      this.#transcript.delta(transcriptId, type, text, source);
+      const row = this.#transcript.rows.find((r) => r.id === transcriptId);
+      this.#activity(row?.source ?? source ?? "model");
+    },
+    onTranscriptStop: ({ transcriptId }) => {
+      this.#transcript.stop(transcriptId);
+      this.#opts.handlers.onTranscript(this.#transcript.rows);
+    },
+    onMistake: ({ callId, name, mistake }) => {
+      if (this.#ended) return; // stale gate
+      this.#reply(callId, name, false, { saved: true });
+      this.#opts.handlers.onMistake(mistake);
+      this.#opts.persistMistake(mistake).catch((err: unknown) => console.warn("Could not save mistake", err));
+    },
+    onToolError: ({ callId, name, message }) => {
+      if (this.#ended) return;
+      this.#reply(callId, name, true, { error: message });
+    },
+    onReconnectRequired: () => {
+      this.#reconnectRequested = true;
+    },
+    onFinished: () => {
+      this.#finished = true;
+    },
+    onError: ({ code, message }) => {
+      this.#fatal = classifyLiveError(new Error(message), code);
+    },
+  };
+
+  #activity(source: "user" | "model"): void {
+    this.#opts.handlers.onTranscript(this.#transcript.rows);
+    if (source === "user") this.#opts.handlers.onUserActivity();
+    else this.#opts.handlers.onModelActivity();
+  }
+
+  /** Answers a function call immediately; the backend POST never blocks the model. */
+  #reply(callId: string, name: string, isError: boolean, result: Record<string, unknown>): void {
+    this.#session
+      ?.send({ event_type: "function_result", call_id: callId, name, is_error: isError, result })
+      .catch((err: unknown) => console.warn("Could not send function_result", err));
+  }
+
+  #fail(reason: "error" | "disconnected", error: LiveCallError): void {
+    if (this.#ended) return;
+    this.#ended = true;
+    this.#endPromise = Promise.resolve();
+    this.#session?.detach();
+    this.#release();
+    this.#opts.handlers.onFatal(reason, error);
+  }
+
+  #release(): void {
+    for (const track of this.#stream?.getTracks() ?? []) track.stop();
+    this.#stream = null;
+    if (this.#audio) {
+      this.#audio.srcObject = null;
+      this.#audio.remove();
+      this.#audio = null;
+    }
+  }
+}
